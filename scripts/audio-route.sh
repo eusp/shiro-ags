@@ -285,16 +285,16 @@ cmd_heal() {
   local ip default_sink fixed=""
   [ -f "$INTENT_FILE" ] || { echo "idle"; return 0; }
 
-  # the receiver: its node disappears if PipeWire restarts over there
+  # A stale PipeWire node can survive after the RTP listening socket closes.
   if ! ssh -n "${SSH_OPTS[@]}" "emerson@$other_addr" \
-      "pw-cli ls Node </dev/null 2>/dev/null | grep -q '\"$RECV_NODE\"'" 2>/dev/null; then
+      "pw-cli ls Node </dev/null 2>/dev/null | grep -Fq '\"$RECV_NODE\"' && [ -n \"\$(ss -Hlun 'sport = :$RTP_PORT')\" ]" 2>/dev/null; then
     # unreachable (asleep, off the network): try again on the next round
     if ! ssh -n "${SSH_OPTS[@]}" "emerson@$other_addr" true 2>/dev/null; then
       log_event "heal: $other unreachable over SSH"
       echo "unreachable"
       return 0
     fi
-    log_event "heal: receiver node missing on $other"
+    log_event "heal: receiver node or UDP listener missing on $other (port $RTP_PORT)"
     ssh -n "${SSH_OPTS[@]}" "emerson@$other_addr" "bash $REMOTE_SCRIPT receive $me" >/dev/null 2>&1 \
       && fixed="${fixed}receiver " || log_event "heal error: could not restart receiver on $other"
   fi
@@ -325,16 +325,21 @@ cmd_heal() {
   echo "${fixed:+fixed: }${fixed:-ok}"
 }
 
+receiver_ready() {
+  [ -n "$(ss -Hlun "sport = :$RTP_PORT")" ] &&
+    pw-cli ls Node 2>/dev/null </dev/null | grep -F "\"$RECV_NODE\"" >/dev/null
+}
+
 cmd_receive() {
   local from="${1:-la otra máquina}" i
   log_event "receive requested: $from"
   write_recv_conf "$from"
   start_instance "$RECV_CONF"
   for i in $(seq 1 30); do
-    pw-cli ls Node 2>/dev/null </dev/null | grep -q "\"$RECV_NODE\"" && break
+    receiver_ready && break
     sleep 0.1
   done
-  if ! pw-cli ls Node 2>/dev/null </dev/null | grep -q "\"$RECV_NODE\""; then
+  if ! receiver_ready; then
     stop_instance "$RECV_CONF"
     log_event "receive error: RTP receiver did not start ($from)"
     echo "audio-route: the RTP receiver did not start" >&2
