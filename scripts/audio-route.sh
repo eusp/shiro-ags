@@ -32,7 +32,7 @@ RTP_PORT=46000
 # Bluetooth sink adds ~190 ms, and below that the receiver discards everything.
 LATENCY_MSEC="${AUDIO_ROUTE_LATENCY:-300}"
 # -n: never read stdin, so a call nested in another SSH session can't swallow it
-SSH=(ssh -n -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new)
+SSH_OPTS=(-o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=accept-new)
 REMOTE_SCRIPT='~/.config/ags/scripts/audio-route.sh'
 RUN_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 SEND_CONF="$RUN_DIR/audio-route-send.conf"
@@ -51,7 +51,26 @@ esac
 other="${other_addr%%.*}"
 
 other_ipv4() {
-  getent ahostsv4 "$other_addr" 2>/dev/null | awk 'NR==1{print $1}'
+  local ip
+  ip="$(timeout 3s getent ahostsv4 "$other_addr" 2>/dev/null | awk 'NR==1{print $1}')" || true
+  if [ -n "$ip" ]; then
+    printf '%s\n' "$ip"
+    return
+  fi
+
+  # mDNS may only resolve IPv6. Use the receiver's IPv4 on the interface
+  # that accepted our SSH connection, even if it has other network adapters.
+  ssh "${SSH_OPTS[@]}" "emerson@$other_addr" 'bash -s' <<'REMOTE'
+read -r _ _ server _ <<< "$SSH_CONNECTION"
+case "$server" in
+  *:*)
+    iface="$(ip -o -6 addr show to "${server%%%*}/128" | awk 'NR==1{print $2}')"
+    [ -n "$iface" ] || exit 1
+    ip -o -4 addr show dev "$iface" scope global | awk 'NR==1{split($4, addr, "/"); print addr[1]}'
+    ;;
+  *) printf "%s\n" "$server" ;;
+esac
+REMOTE
 }
 
 move_all_inputs() {
@@ -179,7 +198,7 @@ cmd_local() {
   unload_legacy_tunnel
   # otherwise the other machine's receiver keeps listening for nothing
   if [ -n "$was_sending" ]; then
-    "${SSH[@]}" "emerson@$other_addr" "bash $REMOTE_SCRIPT receive-stop" >/dev/null 2>&1 || true
+    ssh -n "${SSH_OPTS[@]}" "emerson@$other_addr" "bash $REMOTE_SCRIPT receive-stop" >/dev/null 2>&1 || true
   fi
   for i in $(seq 1 20); do
     def="$(pactl get-default-sink)"
@@ -195,17 +214,17 @@ cmd_local() {
 
 cmd_send() {
   local ip remote_sink i
-  ip="$(other_ipv4)"
+  ip="$(other_ipv4)" || ip=""
   [ -z "$ip" ] && fail "No se encontró la dirección de $other en la red. ¿Está encendida?"
 
   # 1. find the receiver's current output
-  remote_sink="$("${SSH[@]}" "emerson@$other_addr" 'pactl get-default-sink' 2>/dev/null)" || remote_sink=""
+  remote_sink="$(ssh -n "${SSH_OPTS[@]}" "emerson@$other_addr" 'pactl get-default-sink' 2>/dev/null)" || remote_sink=""
   [ -z "$remote_sink" ] && fail "No hay conexión por SSH con $other. ¿Está encendida?"
   # the receiver is already sending to us: sending back would loop the audio between both
   [ "$remote_sink" = "$SEND_SINK" ] && fail "$other ya te está enviando su audio. Detén ese envío primero." 2
 
   # 2. start the receiver there
-  "${SSH[@]}" "emerson@$other_addr" "bash $REMOTE_SCRIPT receive $me" >/dev/null 2>&1 \
+  ssh -n "${SSH_OPTS[@]}" "emerson@$other_addr" "bash $REMOTE_SCRIPT receive $me" >/dev/null 2>&1 \
     || fail "No se pudo preparar la recepción de audio en $other."
 
   # 3. start the sender here and move everything to it
@@ -237,17 +256,17 @@ cmd_heal() {
   [ -f "$INTENT_FILE" ] || { echo "idle"; return 0; }
 
   # the receiver: its node disappears if PipeWire restarts over there
-  if ! "${SSH[@]}" "emerson@$other_addr" \
+  if ! ssh -n "${SSH_OPTS[@]}" "emerson@$other_addr" \
       "pw-cli ls Node </dev/null 2>/dev/null | grep -q '\"$RECV_NODE\"'" 2>/dev/null; then
     # unreachable (asleep, off the network): try again on the next round
-    "${SSH[@]}" "emerson@$other_addr" true 2>/dev/null || { echo "unreachable"; return 0; }
-    "${SSH[@]}" "emerson@$other_addr" "bash $REMOTE_SCRIPT receive $me" >/dev/null 2>&1 \
+    ssh -n "${SSH_OPTS[@]}" "emerson@$other_addr" true 2>/dev/null || { echo "unreachable"; return 0; }
+    ssh -n "${SSH_OPTS[@]}" "emerson@$other_addr" "bash $REMOTE_SCRIPT receive $me" >/dev/null 2>&1 \
       && fixed="${fixed}receiver "
   fi
 
   # the sender here
   if ! sink_ready || [ -z "$(instance_pids "$SEND_CONF")" ]; then
-    ip="$(other_ipv4)"
+    ip="$(other_ipv4)" || ip=""
     if [ -n "$ip" ] && start_sender "$ip"; then fixed="${fixed}sender "; fi
   elif [ "$(pactl get-default-sink)" != "$SEND_SINK" ]; then
     # the sink is fine but the output went elsewhere (e.g. headphones connected)
