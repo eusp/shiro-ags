@@ -4,7 +4,6 @@ import { Astal, Gtk, Gdk } from "ags/gtk4"
 import { MediaControls } from "./SideBar/MediaControls"
 import { MediaVisualizer } from "./SideBar/MediaVisualizer"
 import AppList from "./SideBar/AppList"
-import AudioRoute from "./SideBar/AudioRoute"
 
 export default function SideBar(gdkmonitor: Gdk.Monitor) {
     const { TOP, BOTTOM, LEFT } = Astal.WindowAnchor
@@ -32,15 +31,7 @@ export default function SideBar(gdkmonitor: Gdk.Monitor) {
                 <MediaVisualizer />
 
                 {/* BOTTOM - Media Controls */}
-                <box
-                    orientation={Gtk.Orientation.VERTICAL}
-                    valign={Gtk.Align.END}
-                    spacing={8}
-                    cssClasses={["system-zone"]}
-                >
-                    <MediaControls />
-                    <AudioRoute />
-                </box>
+                <MediaControls />
             </box>
         </Astal.Window>
     )

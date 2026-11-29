@@ -233,7 +233,7 @@ export function MediaControls() {
         }
 
         const media = hasMedia()
-        // Solo el play se atenúa sin música; el separador queda igual que el de abajo
+        // Solo el play se atenúa sin música; el separador se sigue viendo
         playBtn.opacity = media ? 1 : 0.3
         playIcon.iconName = media && player.playbackStatus === Mpris.PlaybackStatus.PLAYING
             ? "media-playback-pause-symbolic"

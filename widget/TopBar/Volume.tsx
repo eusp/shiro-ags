@@ -1,5 +1,6 @@
 import { Gtk } from "ags/gtk4"
 import { execAsync } from "ags/process"
+import { audioRoute, remoteSink, watchAudioRoute } from "../../lib/audioRoute"
 import Wp from "../../lib/wp"
 import { MenuPopover } from "../Shared/MenuPopover"
 
@@ -56,29 +57,51 @@ export default function Volume() {
     outputs.append(outputsTitle)
     outputs.append(outputsBox)
 
-    const loadOutputs = async () => {
-        let sinks: Sink[] = []
-        let current = ""
-        try {
-            sinks = JSON.parse(await execAsync(["pactl", "-f", "json", "list", "sinks"]))
-            current = (await execAsync(["pactl", "get-default-sink"])).trim()
-        } catch (e) {
-            logError(e as Error, "volume: pactl failed")
+    const outputButton = (label: string, iconName: string, tooltipText?: string) => {
+        const row = new Gtk.Box({ spacing: 10 })
+        const text = new Gtk.Label({ label, xalign: 0, hexpand: true, ellipsize: 3, maxWidthChars: 26, tooltipText: tooltipText ?? null })
+        const check = new Gtk.Image({ iconName: "object-select-symbolic", cssClasses: ["popover-check"] })
+        row.append(new Gtk.Image({ iconName }))
+        row.append(text)
+        row.append(check)
+        const button = new Gtk.Button({ cssClasses: ["popover-item"], child: row })
+        return {
+            button,
+            text,
+            setActive(active: boolean) {
+                check.opacity = active ? 1 : 0
+                if (active) button.add_css_class("active")
+                else button.remove_css_class("active")
+            },
         }
-        while (outputsBox.get_first_child()) outputsBox.remove(outputsBox.get_first_child()!)
-        outputs.visible = sinks.length > 1
-        for (const s of sinks) {
-            const { label, icon } = sinkLabel(s)
-            const active = s.name === current
-            const row = new Gtk.Box({ spacing: 10 })
-            row.append(new Gtk.Image({ iconName: icon }))
-            row.append(new Gtk.Label({ label, xalign: 0, hexpand: true, ellipsize: 3, maxWidthChars: 26, tooltipText: s.description }))
-            row.append(new Gtk.Image({ iconName: "object-select-symbolic", cssClasses: ["popover-check"], opacity: active ? 1 : 0 }))
-            const btn = new Gtk.Button({ cssClasses: ["popover-item", ...(active ? ["active"] : [])], child: row })
-            btn.connect("clicked", () => {
-                execAsync(["pactl", "set-default-sink", s.name]).then(loadOutputs).catch(e => logError(e, "volume: set sink failed"))
-            })
-            outputsBox.append(btn)
+    }
+
+    const remote = outputButton("Enviar al otro equipo", "network-transmit-symbolic")
+    remote.button.connect("clicked", () => void audioRoute.toggle())
+    outputs.append(remote.button)
+
+    let outputsRequest = 0
+    const loadOutputs = async () => {
+        const request = ++outputsRequest
+        try {
+            const [list, defaultSink] = await Promise.all([
+                execAsync(["pactl", "-f", "json", "list", "sinks"]),
+                execAsync(["pactl", "get-default-sink"]),
+            ])
+            if (request !== outputsRequest) return
+
+            const sinks: Sink[] = JSON.parse(list)
+            while (outputsBox.get_first_child()) outputsBox.remove(outputsBox.get_first_child()!)
+            for (const sink of sinks) {
+                if (sink.name === remoteSink) continue
+                const { label, icon } = sinkLabel(sink)
+                const output = outputButton(label, icon, sink.description)
+                output.setActive(!audioRoute.sending && sink.name === defaultSink.trim())
+                output.button.connect("clicked", () => void audioRoute.selectLocal(sink.name))
+                outputsBox.append(output.button)
+            }
+        } catch (error) {
+            logError(error as Error, "volume: pactl failed")
         }
     }
 
@@ -91,6 +114,16 @@ export default function Volume() {
     ])
     menubutton.set_popover(popover)
     popover.connect("notify::visible", () => { if (popover.visible) loadOutputs() })
+
+    const unwatchRoute = watchAudioRoute(() => {
+        remote.text.label = audioRoute.sending ? "Volver a este equipo" : "Enviar al otro equipo"
+        remote.button.tooltipText = audioRoute.sending ? "Enviando audio al otro equipo" : null
+        remote.setActive(audioRoute.sending)
+        remote.button.sensitive = !audioRoute.busy
+        outputsBox.sensitive = !audioRoute.busy
+        if (popover.visible && !audioRoute.busy) void loadOutputs()
+    })
+    menubutton.connect("destroy", unwatchRoute)
 
     const update = () => {
         icon.icon_name = speaker.volumeIcon

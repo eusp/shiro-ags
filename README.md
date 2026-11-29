@@ -13,6 +13,7 @@ Proyectos Shiro: [shiro-theme](https://github.com/eusp/shiro-theme) ·
 
 - **Barra Superior (TopBar)**:
     - Indicadores de red, volumen, micrófono, batería y bluetooth.
+    - El menú de volumen permite enviar el audio al otro equipo (PC ↔ laptop) y volver a la salida local.
     - **Alerta de batería baja/crítica**: notificación automática (con repetición cada 5 min) si te quedás sin cargador, basada en el `WarningLevel` que ya calcula UPower.
     - Historial de portapapeles integrado (`cliphist`).
     - Monitor de recursos (CPU/RAM) en tiempo real.
@@ -26,7 +27,6 @@ Proyectos Shiro: [shiro-theme](https://github.com/eusp/shiro-theme) ·
     - **Fijado (Pinning) Persistente:** Opciones de menú contextual para anclar y desanclar aplicaciones favoritas.
     - Visualizador de audio reactivo con escala logarítmica (20Hz-20kHz).
     - Controles de medios integrados (se colapsan cuando no hay nada reproduciéndose).
-    - Botones para enviar el audio al otro equipo (PC ↔ laptop) vía `scripts/audio-route.sh`.
 - **Menú Derecho (RightMenu)**:
     - Configuración rápida (Mute, Bluetooth, WiFi).
     - Centro de notificaciones.

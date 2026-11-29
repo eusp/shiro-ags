@@ -23,7 +23,7 @@ const sass = {
     name: "sass",
     load(id) {
         if (!id.endsWith(".scss")) return null
-        const css = execFileSync("sass", [id, "-I", path.dirname(id)], {
+        const css = execFileSync("sass", ["--no-charset", id, "-I", path.dirname(id)], {
             // Con cwd en la carpeta del archivo, sass avisa de una deprecación
             cwd: "/",
             encoding: "utf8",
