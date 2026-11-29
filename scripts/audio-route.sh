@@ -40,6 +40,24 @@ RECV_CONF="$RUN_DIR/audio-route-recv.conf"
 # Present while the user wants to send: lets "heal" rebuild the route after the
 # sender or the receiver dies (a PipeWire restart, headphones changing profile...)
 INTENT_FILE="$RUN_DIR/audio-route.intent"
+STATUS_FILE="$RUN_DIR/audio-route.status"
+LOG_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/shiro-ags"
+LOG_FILE="$LOG_DIR/audio-route.log"
+
+route_log() (
+  umask 077
+  mkdir -p "$LOG_DIR" || exit 0
+  exec 9>"$LOG_FILE.lock"
+  flock -x 9 || exit 0
+  if [ -f "$LOG_FILE" ] && [ "$(stat -c %s "$LOG_FILE")" -ge 1048576 ]; then
+    mv -f "$LOG_FILE" "$LOG_FILE.1"
+  fi
+  printf '%s [%s] %s\n' "$(date -Is)" "$me" "$*" >> "$LOG_FILE"
+)
+
+log_event() {
+  route_log "$@" 2>/dev/null || true
+}
 
 # ── resolve the "other" machine ─────────────────────────────────────────────
 me="$(hostname)"
@@ -88,6 +106,7 @@ unload_legacy_tunnel() {
 }
 
 fail() {
+  log_event "send error: $1"
   notify-send -a "Audio" "No se pudo enviar el audio" "$1" 2>/dev/null || true
   echo "audio-route: $1" >&2
   exit "${2:-1}"
@@ -188,6 +207,7 @@ sink_ready() {
 # ── commands ────────────────────────────────────────────────────────────────
 cmd_local() {
   local def="" i was_sending=""
+  log_event "local requested"
   # unpin the output instead of pinning a local one: with no configured choice wireplumber
   # picks by priority, so it keeps switching to bluetooth headphones whenever they connect
   pw-metadata -n default -d 0 default.configured.audio.sink >/dev/null 2>&1 || true
@@ -198,7 +218,8 @@ cmd_local() {
   unload_legacy_tunnel
   # otherwise the other machine's receiver keeps listening for nothing
   if [ -n "$was_sending" ]; then
-    ssh -n "${SSH_OPTS[@]}" "emerson@$other_addr" "bash $REMOTE_SCRIPT receive-stop" >/dev/null 2>&1 || true
+    ssh -n "${SSH_OPTS[@]}" "emerson@$other_addr" "bash $REMOTE_SCRIPT receive-stop" >/dev/null 2>&1 \
+      || log_event "local: could not stop receiver on $other"
   fi
   for i in $(seq 1 20); do
     def="$(pactl get-default-sink)"
@@ -206,14 +227,17 @@ cmd_local() {
     sleep 0.1
   done
   if [ -z "$def" ] || [ "$def" = "$SEND_SINK" ]; then
+    log_event "local error: no local output sink found"
     echo "audio-route: no local output sink found" >&2
     exit 1
   fi
+  log_event "local active: $def"
   echo "local:$def"
 }
 
 cmd_send() {
-  local ip remote_sink i
+  local ip remote_sink
+  log_event "send requested: $other"
   ip="$(other_ipv4)" || ip=""
   [ -z "$ip" ] && fail "No se encontró la dirección de $other en la red. ¿Está encendida?"
 
@@ -234,6 +258,7 @@ cmd_send() {
   fi
   echo send > "$INTENT_FILE"
 
+  log_event "send active: $other ($ip:$RTP_PORT), receiver output $remote_sink"
   echo "send:$other_addr:$remote_sink"
 }
 
@@ -246,40 +271,63 @@ start_sender() {
     stop_instance "$SEND_CONF"
     return 1
   fi
-  pactl set-default-sink "$SEND_SINK"
+  # Only the virtual RTP sink runs at unity gain. The receiving hardware
+  # keeps its own volume and mute settings.
+  if ! pactl set-sink-volume "$SEND_SINK" 100% || ! pactl set-default-sink "$SEND_SINK"; then
+    stop_instance "$SEND_CONF"
+    return 1
+  fi
   move_all_inputs "$SEND_SINK"
 }
 
 # Run periodically by AGS. Does nothing unless the user chose "send".
 cmd_heal() {
-  local ip fixed=""
+  local ip default_sink fixed=""
   [ -f "$INTENT_FILE" ] || { echo "idle"; return 0; }
 
   # the receiver: its node disappears if PipeWire restarts over there
   if ! ssh -n "${SSH_OPTS[@]}" "emerson@$other_addr" \
       "pw-cli ls Node </dev/null 2>/dev/null | grep -q '\"$RECV_NODE\"'" 2>/dev/null; then
     # unreachable (asleep, off the network): try again on the next round
-    ssh -n "${SSH_OPTS[@]}" "emerson@$other_addr" true 2>/dev/null || { echo "unreachable"; return 0; }
+    if ! ssh -n "${SSH_OPTS[@]}" "emerson@$other_addr" true 2>/dev/null; then
+      log_event "heal: $other unreachable over SSH"
+      echo "unreachable"
+      return 0
+    fi
+    log_event "heal: receiver node missing on $other"
     ssh -n "${SSH_OPTS[@]}" "emerson@$other_addr" "bash $REMOTE_SCRIPT receive $me" >/dev/null 2>&1 \
-      && fixed="${fixed}receiver "
+      && fixed="${fixed}receiver " || log_event "heal error: could not restart receiver on $other"
   fi
 
   # the sender here
   if ! sink_ready || [ -z "$(instance_pids "$SEND_CONF")" ]; then
+    log_event "heal: sender process or RTP sink missing"
     ip="$(other_ipv4)" || ip=""
-    if [ -n "$ip" ] && start_sender "$ip"; then fixed="${fixed}sender "; fi
-  elif [ "$(pactl get-default-sink)" != "$SEND_SINK" ]; then
-    # the sink is fine but the output went elsewhere (e.g. headphones connected)
-    pactl set-default-sink "$SEND_SINK"
-    move_all_inputs "$SEND_SINK"
-    fixed="${fixed}default "
+    if [ -n "$ip" ] && start_sender "$ip"; then
+      fixed="${fixed}sender "
+    else
+      log_event "heal error: could not restart sender (receiver IPv4: ${ip:-unknown})"
+    fi
+  else
+    default_sink="$(pactl get-default-sink)" || default_sink=""
+    if [ "$default_sink" != "$SEND_SINK" ]; then
+      # The output went elsewhere (e.g. headphones connected).
+      log_event "heal: default output changed to ${default_sink:-unknown}"
+      if pactl set-default-sink "$SEND_SINK" && move_all_inputs "$SEND_SINK"; then
+        fixed="${fixed}default "
+      else
+        log_event "heal error: could not restore default output"
+      fi
+    fi
   fi
 
+  [ -z "$fixed" ] || log_event "heal repaired: ${fixed% }"
   echo "${fixed:+fixed: }${fixed:-ok}"
 }
 
 cmd_receive() {
   local from="${1:-la otra máquina}" i
+  log_event "receive requested: $from"
   write_recv_conf "$from"
   start_instance "$RECV_CONF"
   for i in $(seq 1 30); do
@@ -288,24 +336,34 @@ cmd_receive() {
   done
   if ! pw-cli ls Node 2>/dev/null </dev/null | grep -q "\"$RECV_NODE\""; then
     stop_instance "$RECV_CONF"
+    log_event "receive error: RTP receiver did not start ($from)"
     echo "audio-route: the RTP receiver did not start" >&2
     exit 1
   fi
+  log_event "receive active: $from (UDP $RTP_PORT)"
   echo "receive:$from"
 }
 
 cmd_receive_stop() {
+  log_event "receive stop requested"
   stop_instance "$RECV_CONF"
   echo "receive-stop"
 }
 
 cmd_status() {
-  # the intent counts too: while "heal" rebuilds a dead route it is still "send"
+  local mode=local previous=""
+  # Intent keeps the route in send mode while heal rebuilds the RTP sink.
   if [ -f "$INTENT_FILE" ] || [ "$(pactl get-default-sink)" = "$SEND_SINK" ]; then
-    echo "send"
-  else
-    echo "local"
+    mode=send
   fi
+  if [ -r "$STATUS_FILE" ]; then
+    read -r previous < "$STATUS_FILE" || true
+  fi
+  if [ "$mode" != "$previous" ]; then
+    printf '%s\n' "$mode" > "$STATUS_FILE" || true
+    log_event "status: ${previous:-unknown} -> $mode"
+  fi
+  echo "$mode"
 }
 
 case "${1:-status}" in
