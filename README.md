@@ -79,6 +79,14 @@ Esto significa que AGS ya no depende de que `astal-libs` tenga la misma versión
     ```
 
 > No ejecutes `tsc` para "compilar": generaría un `.js` al lado de cada archivo. Para revisar tipos usa `npm run check` (no emite nada).
+
+`npm test` comprueba tipos, sintaxis de los scripts, estilos, empaquetado y el analizador del visualizador.
+
+`scripts/ags run` guarda la salida de AGS en
+`${XDG_STATE_HOME:-$HOME/.local/state}/shiro-ags/logs/latest.log`. Los archivos
+se rotan por día y se conservan siete fechas. Busca `[watchdog]` para localizar
+retrasos del bucle principal de GTK.
+
 > Si AGS deja de arrancar, revisa [REPARAR_AGS.md](REPARAR_AGS.md).
 
 ## 📂 Estructura del Proyecto

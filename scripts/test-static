@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+project="$(cd -- "$(dirname -- "$0")/.." && pwd)"
+cd "$project"
+for file in scripts/ags scripts/ags-log scripts/ags-mem scripts/audio-route.sh scripts/clipboard-send.sh scripts/test-static; do
+    bash -n "$file"
+done
+node scripts/check.mjs
+
+temp_dir="$(mktemp -d)"
+cleanup() {
+    for file in "$temp_dir/app.js" "$temp_dir/style.css"; do
+        if [[ -e "$file" ]]; then unlink -- "$file"; fi
+    done
+    rmdir -- "$temp_dir"
+}
+trap cleanup EXIT
+sass --no-charset --no-source-map style.scss "$temp_dir/style.css"
+node scripts/build.mjs app.ts "$temp_dir/app.js"
