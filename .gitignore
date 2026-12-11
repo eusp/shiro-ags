@@ -12,6 +12,7 @@ dist/
 
 # Estado local que el shell reescribe en cada uso (lo crea solo al arrancar)
 /state/
+
 # Versiones anteriores lo dejaban suelto en la raíz; el shell lo mueve a state/
 /notes.json
 /pinned.json
@@ -35,6 +36,9 @@ yarn-error.log*
 # System
 .DS_Store
 Thumbs.db
+
+# Documentos
+/docs/
 
 # Generado por shiro-theme con el tema elegido en ESTA máquina: no va en git para que cada PC/laptop tenga su tema sin bloquear el git pull.
 /styles/colors.scss
