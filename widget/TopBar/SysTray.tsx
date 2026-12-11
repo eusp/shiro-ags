@@ -111,6 +111,7 @@ export default function SysTray() {
     })
 
     const menus = new Map<Gtk.Button, Gtk.Popover>()
+    let openRequest = 0
     const closeMenu = (button: Gtk.Button) => {
         const popover = menus.get(button)
         if (!popover) return
@@ -119,6 +120,7 @@ export default function SysTray() {
         menus.delete(button)
     }
     const clear = () => {
+        openRequest++
         let child = list.get_first_child()
         while (child) {
             closeMenu(child as Gtk.Button)
@@ -134,25 +136,27 @@ export default function SysTray() {
             const btn = new Gtk.Button({ cssClasses: ["tray-btn"], tooltipText: item.title })
             btn.set_child(new Gtk.Image({ gicon: item.gicon }))
 
-            // Clic izquierdo o derecho: abre el menú (rearmado cada vez, con
-            // lo último que mandó la app). Si algo falla, el menú nativo.
+            // Algunas aplicaciones preparan las opciones al recibir AboutToShow.
             const open = () => {
+                const request = ++openRequest
                 closeMenu(btn)
-                let popover: Gtk.Popover
-                item.refreshMenuAsync()  // para la próxima apertura; esta usa lo último recibido
-                try {
-                    popover = buildMenu(btn, item)
-                } catch (e) {
-                    logError(e as Error, `tray: menú propio falló para ${item.title}, se usa el nativo`)
-                    if (!item.menu_model) return
-                    popover = Gtk.PopoverMenu.new_from_model(item.menu_model)
-                    popover.add_css_class("shared-popover")
-                    popover.add_css_class("systray-popover")
-                    if (item.action_group) btn.insert_action_group("dbusmenu", item.action_group)
-                    popover.set_parent(btn)
-                }
-                menus.set(btn, popover)
-                popover.popup()
+                item.refreshMenuAsync(() => {
+                    if (request !== openRequest) return
+                    let popover: Gtk.Popover
+                    try {
+                        popover = buildMenu(btn, item)
+                    } catch (e) {
+                        logError(e as Error, `tray: menú propio falló para ${item.title}, se usa el nativo`)
+                        if (!item.menu_model) return
+                        popover = Gtk.PopoverMenu.new_from_model(item.menu_model)
+                        popover.add_css_class("shared-popover")
+                        popover.add_css_class("systray-popover")
+                        if (item.action_group) btn.insert_action_group("dbusmenu", item.action_group)
+                        popover.set_parent(btn)
+                    }
+                    menus.set(btn, popover)
+                    popover.popup()
+                })
             }
             btn.connect("clicked", open)
             const right = new Gtk.GestureClick({ button: 3 })
