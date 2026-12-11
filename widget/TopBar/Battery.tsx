@@ -1,3 +1,4 @@
+import { onUnroot } from "../Shared/onUnroot"
 import { Gtk, Gdk } from "ags/gtk4"
 import Battery, { BatteryState } from "../../lib/battery"
 import { activeProfile, cycleProfile, onProfileChanged, setProfile, PROFILE_LABEL } from "../../lib/power-profiles"
@@ -15,6 +16,8 @@ function iconFor(pct: number, charging: boolean) {
     const level = Math.min(100, Math.max(0, Math.floor(pct / 10) * 10))
     return `battery-level-${level}${charging ? "-charging" : ""}-symbolic`
 }
+
+let wasOnAc: boolean | null = null
 
 export default function BatteryIndicator() {
     const box = new Gtk.Box({ spacing: 4, cssClasses: ["battery"] })
@@ -37,7 +40,6 @@ export default function BatteryIndicator() {
 
     // Automático: al desconectar el cargador pasa a ahorro y al conectarlo
     // vuelve a balanceado. Solo en el cambio, así se respeta lo que elijas a mano.
-    let wasOnAc: boolean | null = null
 
     const update = () => {
         box.visible = battery.isPresent
@@ -73,10 +75,13 @@ export default function BatteryIndicator() {
             : source
     }
 
-    battery.connect("notify::percentage", update)
-    battery.connect("notify::state", update)
-    battery.connect("notify::is-present", update)
-    onProfileChanged(update)
+    const signals = ["percentage", "state", "is-present"]
+        .map(prop => battery.connect(`notify::${prop}`, update))
+    const unsubscribe = onProfileChanged(update)
+    onUnroot(box, () => {
+        signals.forEach(id => battery.disconnect(id))
+        unsubscribe()
+    })
     box.connect("map", update)
 
     return box

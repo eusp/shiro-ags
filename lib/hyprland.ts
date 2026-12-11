@@ -102,6 +102,7 @@ class Hyprland extends GObject.Object {
                 GTypeName: "ShiroHyprland",
                 Signals: { "keyboard-changed": {} },
                 Properties: {
+                    monitors: GObject.ParamSpec.jsobject("monitors", "", "", GObject.ParamFlags.READABLE),
                     clients: GObject.ParamSpec.jsobject("clients", "clients", "clients", GObject.ParamFlags.READABLE),
                     "focused-client": GObject.ParamSpec.jsobject(
                         "focused-client", "focused-client", "focused-client", GObject.ParamFlags.READABLE,
@@ -124,6 +125,7 @@ class Hyprland extends GObject.Object {
     private _clients: Client[] = []
     private _focusedClient: Client | null = null
     private _focusedWorkspace: HyprWorkspace = { id: 1, name: "1" }
+    private _monitorWorkspaces = new Map<string, HyprWorkspace>()
     private _refreshPending = false
     private _refreshing = false
     private _refreshTimer = 0
@@ -147,6 +149,14 @@ class Hyprland extends GObject.Object {
         return this._focusedWorkspace
     }
 
+    get monitorWorkspaces(): ReadonlyMap<string, HyprWorkspace> {
+        return this._monitorWorkspaces
+    }
+
+    workspaceFor(connector: string | null): HyprWorkspace {
+        return (connector ? this._monitorWorkspaces.get(connector) : null) ?? this._focusedWorkspace
+    }
+
     dispatch(dispatcher: string, args = "") {
         hyprctlDispatch(dispatcher, args)
     }
@@ -160,10 +170,10 @@ class Hyprland extends GObject.Object {
         this._refreshing = true
         this._refreshPending = false
         try {
-            const [rawClients, rawActive, rawWs] = await Promise.all([
+            const [rawClients, rawActive, rawMonitors] = await Promise.all([
                 hyprctlJson("clients"),
                 hyprctlJson("activewindow"),
-                hyprctlJson("activeworkspace"),
+                hyprctlJson("monitors"),
             ])
             const clients = Array.isArray(rawClients) ? rawClients.map(c => new Client(c)) : this._clients
             const focused = rawActive === null ? this._focusedClient : rawActive.address
@@ -171,14 +181,35 @@ class Hyprland extends GObject.Object {
                 : null
             const clientsChanged = JSON.stringify(clients) !== JSON.stringify(this._clients)
             const focusChanged = JSON.stringify(focused) !== JSON.stringify(this._focusedClient)
-            const workspaceChanged = rawWs?.id > 0 &&
-                (rawWs.id !== this._focusedWorkspace.id || rawWs.name !== this._focusedWorkspace.name)
+            let monitorChanged = false
+            let workspaceChanged = false
+            if (Array.isArray(rawMonitors)) {
+                const workspaces = new Map<string, HyprWorkspace>()
+                let focusedWorkspace = this._focusedWorkspace
+                for (const monitor of rawMonitors) {
+                    const current = monitor.activeWorkspace
+                    // Al abrir un workspace especial, conserva el último normal de esa pantalla.
+                    const workspace = current?.id > 0
+                        ? { id: current.id, name: current.name }
+                        : this._monitorWorkspaces.get(monitor.name)
+                    if (!workspace) continue
+                    workspaces.set(monitor.name, workspace)
+                    if (monitor.focused) focusedWorkspace = workspace
+                }
+                monitorChanged = workspaces.size !== this._monitorWorkspaces.size ||
+                    [...workspaces].some(([name, workspace]) => {
+                        const previous = this._monitorWorkspaces.get(name)
+                        return previous?.id !== workspace.id || previous?.name !== workspace.name
+                    })
+                workspaceChanged = focusedWorkspace.id !== this._focusedWorkspace.id ||
+                    focusedWorkspace.name !== this._focusedWorkspace.name
+                this._monitorWorkspaces = workspaces
+                this._focusedWorkspace = focusedWorkspace
+            }
 
             if (clientsChanged) this._clients = clients
             if (focusChanged) this._focusedClient = focused
-            // Keep the regular workspace highlighted while a special workspace is open.
-            if (workspaceChanged) this._focusedWorkspace = { id: rawWs.id, name: rawWs.name }
-
+            if (monitorChanged) this.notify("monitors")
             if (clientsChanged) this.notify("clients")
             if (focusChanged) this.notify("focused-client")
             if (workspaceChanged) this.notify("focused-workspace")

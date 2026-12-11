@@ -280,5 +280,5 @@ export default function Notes(gdkmonitor: Gdk.Monitor) {
     editor.load()
     win!.show()
 
-    return notesWindow
+    return notesWindow as Astal.Window
 }

@@ -1,3 +1,4 @@
+import { onUnroot } from "../Shared/onUnroot"
 import { Gtk } from "ags/gtk4"
 import { execAsync } from "ags/process"
 import GLib from "gi://GLib?version=2.0"
@@ -69,7 +70,7 @@ export default function UpsIndicator() {
             return GLib.SOURCE_REMOVE
         })
     }
-    box.connect("destroy", () => {
+    onUnroot(box, () => {
         destroyed = true
         if (timer) GLib.source_remove(timer)
     })

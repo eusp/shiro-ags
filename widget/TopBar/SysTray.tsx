@@ -1,3 +1,4 @@
+import { onUnroot } from "../Shared/onUnroot"
 import { Gtk } from "ags/gtk4"
 import Tray, { TrayItem, MenuNode } from "../../lib/tray"
 import { MenuPopover } from "../Shared/MenuPopover"
@@ -109,10 +110,25 @@ export default function SysTray() {
         spacing: 6
     })
 
-    const update = () => {
-        while (list.get_first_child()) {
-            list.remove(list.get_first_child()!)
+    const menus = new Map<Gtk.Button, Gtk.Popover>()
+    const closeMenu = (button: Gtk.Button) => {
+        const popover = menus.get(button)
+        if (!popover) return
+        popover.popdown()
+        popover.unparent()
+        menus.delete(button)
+    }
+    const clear = () => {
+        let child = list.get_first_child()
+        while (child) {
+            closeMenu(child as Gtk.Button)
+            list.remove(child)
+            child = list.get_first_child()
         }
+    }
+
+    const update = () => {
+        clear()
 
         tray.items.forEach((item: TrayItem) => {
             const btn = new Gtk.Button({ cssClasses: ["tray-btn"], tooltipText: item.title })
@@ -120,9 +136,9 @@ export default function SysTray() {
 
             // Clic izquierdo o derecho: abre el menú (rearmado cada vez, con
             // lo último que mandó la app). Si algo falla, el menú nativo.
-            let popover: Gtk.Popover | null = null
             const open = () => {
-                popover?.unparent()
+                closeMenu(btn)
+                let popover: Gtk.Popover
                 item.refreshMenuAsync()  // para la próxima apertura; esta usa lo último recibido
                 try {
                     popover = buildMenu(btn, item)
@@ -135,6 +151,7 @@ export default function SysTray() {
                     if (item.action_group) btn.insert_action_group("dbusmenu", item.action_group)
                     popover.set_parent(btn)
                 }
+                menus.set(btn, popover)
                 popover.popup()
             }
             btn.connect("clicked", open)
@@ -148,7 +165,11 @@ export default function SysTray() {
         list.visible = tray.items.length > 0
     }
 
-    tray.connect("notify::items", update)
+    const signal = tray.connect("notify::items", update)
+    onUnroot(list, () => {
+        tray.disconnect(signal)
+        clear()
+    })
     update()
 
     return list

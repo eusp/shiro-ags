@@ -14,28 +14,34 @@ const { GLib } = imports.gi
 const MENU_WIDTH = 398
 
 let rightMenuWindowRef: Astal.Window | null = null
-let appsPanelRef: any = null
 
-export function toggleRightMenu() {
-    if (!rightMenuWindowRef) return
-    if (rightMenuWindowRef.visible) {
-        rightMenuWindowRef.hide()
-    } else {
-        rightMenuWindowRef.show()
+
+export function toggleRightMenu(monitor: Gdk.Monitor) {
+    const menu = rightMenuWindowRef
+    if (!menu) return
+    if (menu.visible && menu.gdkmonitor === monitor) {
+        menu.hide()
+        return
     }
+    if (menu.gdkmonitor !== monitor) {
+        menu.hide()
+        menu.gdkmonitor = monitor
+    }
+    menu.show()
 }
 
-// Avisa cuando el menú se abre o se cierra (el botón de la topbar se resalta)
-const visibilitySubs: ((v: boolean) => void)[] = []
-export function onRightMenuVisible(fn: (v: boolean) => void) {
-    visibilitySubs.push(fn)
+const visibilitySubs = new Set<() => void>()
+export function onRightMenuVisible(monitor: Gdk.Monitor, fn: (visible: boolean) => void) {
+    const update = () => fn(!!rightMenuWindowRef?.visible && rightMenuWindowRef.gdkmonitor === monitor)
+    visibilitySubs.add(update)
+    update()
+    return () => { visibilitySubs.delete(update) }
 }
 
 export default function RightMenu(gdkmonitor: Gdk.Monitor) {
     const { TOP, BOTTOM, RIGHT } = Astal.WindowAnchor
 
-    const appsPanel = <AppsPanel />
-    appsPanelRef = appsPanel
+    const { widget: appsPanel, searchEntry } = AppsPanel()
 
     const settingsList = (
         <box orientation={Gtk.Orientation.VERTICAL} cssClasses={["quick-settings-zone"]}>
@@ -120,8 +126,8 @@ export default function RightMenu(gdkmonitor: Gdk.Monitor) {
             }}
             onShow={() => {
                 GLib.timeout_add(GLib.PRIORITY_DEFAULT, 50, () => {
-                    if (appsPanelRef && appsPanelRef.searchEntry) {
-                        appsPanelRef.searchEntry.grab_focus()
+                    if (rightMenuWindowRef?.visible) {
+                        searchEntry.grab_focus()
                     }
                     return false
                 })
@@ -144,6 +150,7 @@ export default function RightMenu(gdkmonitor: Gdk.Monitor) {
     ) as Astal.Window
 
     rightMenuWindowRef = rightMenuWindow
-    rightMenuWindow.connect("notify::visible", () => visibilitySubs.forEach(fn => fn(rightMenuWindow.visible)))
+    rightMenuWindow.connect("notify::visible", () => visibilitySubs.forEach(fn => fn()))
+    rightMenuWindow.connect("notify::gdkmonitor", () => visibilitySubs.forEach(fn => fn()))
     return rightMenuWindow
 }

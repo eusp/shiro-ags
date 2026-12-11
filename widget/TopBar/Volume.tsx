@@ -1,3 +1,4 @@
+import { onUnroot } from "../Shared/onUnroot"
 import { Gtk } from "ags/gtk4"
 import { execAsync } from "ags/process"
 import { audioRoute, remoteSink, watchAudioRoute } from "../../lib/audioRoute"
@@ -124,7 +125,7 @@ export default function Volume() {
         outputsBox.sensitive = !audioRoute.busy
         if (popover.visible && !audioRoute.busy) void loadOutputs()
     })
-    menubutton.connect("destroy", unwatchRoute)
+    onUnroot(menubutton, unwatchRoute)
 
     const update = () => {
         icon.icon_name = speaker.volumeIcon
@@ -139,8 +140,11 @@ export default function Volume() {
         }
     }
 
-    speaker.connect("notify::volume", update)
-    speaker.connect("notify::mute", update)
+    const endpointSignals = [speaker.connect("notify::volume", update), speaker.connect("notify::mute", update)]
+    onUnroot(menubutton, () => {
+        outputsRequest++
+        endpointSignals.forEach(id => speaker.disconnect(id))
+    })
 
     update()
 

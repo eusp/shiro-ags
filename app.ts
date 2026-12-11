@@ -1,5 +1,5 @@
 import app from "ags/gtk4/app"
-import { Gtk, Gdk } from "ags/gtk4"
+import { Astal, Gtk, Gdk } from "ags/gtk4"
 import GLib from "gi://GLib"
 import Gio from "gi://Gio"
 import style from "./style.scss"
@@ -100,15 +100,71 @@ app.start({
     },
     main() {
         loadStartupTheme()
-        const monitors = app.get_monitors()
-        monitors.forEach((monitor) => {
-            TopBar(monitor)
-            SideBar(monitor)
-            RightMenu(monitor)
-            NotificationPopup(monitor)
-            BatteryAlertOverlay(monitor)
-        })
+        const bars = new Map<Gdk.Monitor, { top: Astal.Window; side: Astal.Window }>()
+        let nextWindowId = 0
+        let primary: Gdk.Monitor | undefined
+        let rightMenu: Astal.Window | undefined
+        let sharedWindows: Astal.Window[] = []
+        const restoreVisible = new Set<Astal.Window>()
+        const syncMonitors = () => {
+            const monitors = app.get_monitors()
+            const connected = new Set(monitors)
+            for (const [monitor, windows] of bars) {
+                if (connected.has(monitor)) continue
+                windows.top.set_child(null)
+                windows.top.destroy()
+                windows.side.set_child(null)
+                windows.side.destroy()
+                bars.delete(monitor)
+            }
 
-        if (monitors[0]) Notes(monitors[0])
+            if (!primary || !connected.has(primary)) primary = monitors[0]
+            if (!primary) {
+                rightMenu?.hide()
+                sharedWindows.forEach(window => {
+                    if (window.visible) restoreVisible.add(window)
+                    window.hide()
+                })
+                return
+            }
+
+            if (!rightMenu) {
+                rightMenu = RightMenu(primary)
+                // Una sola instancia mantiene las notas y evita reproducir cada
+                // sonido de notificación una vez por pantalla.
+                sharedWindows = [NotificationPopup(primary), BatteryAlertOverlay(primary), Notes(primary)]
+            } else {
+                if (!connected.has(rightMenu.gdkmonitor)) {
+                    rightMenu.hide()
+                    rightMenu.gdkmonitor = primary
+                }
+                for (const window of sharedWindows) {
+                    const visible = restoreVisible.delete(window) || window.visible
+                    if (window.gdkmonitor !== primary) {
+                        window.hide()
+                        window.gdkmonitor = primary
+                    }
+                    if (visible) window.show()
+                }
+            }
+
+            for (const monitor of monitors) {
+                if (bars.has(monitor)) continue
+                const id = ++nextWindowId
+                bars.set(monitor, {
+                    top: TopBar(monitor, `topbar-${id}`),
+                    side: SideBar(monitor, `sidebar-${id}`),
+                })
+            }
+
+            for (const [monitor, windows] of bars) {
+                if (monitor === primary) {
+                    windows.top.name = "topbar"
+                    windows.side.name = "sidebar"
+                }
+            }
+        }
+        app.connect("notify::monitors", syncMonitors)
+        syncMonitors()
     },
 })

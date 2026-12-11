@@ -1,3 +1,4 @@
+import { onUnroot } from "../Shared/onUnroot"
 import { Gtk } from "ags/gtk4"
 import GLib from "gi://GLib"
 import Gio from "gi://Gio"
@@ -697,7 +698,7 @@ export default function BluetoothIndicator() {
     }
 
     const btSignals = ["is-powered", "devices"].map(property => bt.connect(`notify::${property}`, update))
-    menubutton.connect("destroy", () => {
+    onUnroot(menubutton, () => {
         destroyed = true
         unwatchAudio()
         btSignals.forEach(id => bt.disconnect(id))

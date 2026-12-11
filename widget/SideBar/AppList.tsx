@@ -1,4 +1,5 @@
-import { Gtk } from "ags/gtk4"
+import { onUnroot } from "../Shared/onUnroot"
+import { Gdk, Gtk } from "ags/gtk4"
 import Hyprland, { Client } from "../../lib/hyprland"
 import GLib from "gi://GLib"
 import Gio from "gi://Gio"
@@ -42,7 +43,8 @@ function withDots(icon: Gtk.Widget, count: number): Gtk.Widget {
     return overlay
 }
 
-export default function AppList() {
+export default function AppList({ monitor }: { monitor: Gdk.Monitor }) {
+    const connector = monitor.get_connector()
     // Se estira por todo el hueco libre de la barra (las apps quedan arriba);
     // el visualizador solo ocupa lo que dibuja.
     const container = new Gtk.Box({
@@ -53,7 +55,7 @@ export default function AppList() {
     })
 
     let idleId = 0
-    const monitor = Gio.AppInfoMonitor.get()
+    const appMonitor = Gio.AppInfoMonitor.get()
     const update = () => {
         if (idleId) return
         idleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
@@ -115,7 +117,7 @@ export default function AppList() {
                 if (isDefault) return
 
                 const isMinimized = client.workspace && (client.workspace.name || "").includes("minimized")
-                const inCurrentWS = client.workspace.id === hyprland.focusedWorkspace.id
+                const inCurrentWS = client.workspace.id === hyprland.workspaceFor(connector).id
 
                 if (!isMinimized && !inCurrentWS) return
 
@@ -140,15 +142,15 @@ export default function AppList() {
         })
     }
 
-    const hyprSignals = ["clients", "focused-client", "focused-workspace"]
+    const hyprSignals = ["clients", "focused-client", "focused-workspace", "monitors"]
         .map(property => hyprland.connect(`notify::${property}`, update))
     const pinsSignal = pins.connect("sidebar-changed", update)
-    const appsSignal = monitor.connect("changed", update)
-    container.connect("destroy", () => {
+    const appsSignal = appMonitor.connect("changed", update)
+    onUnroot(container, () => {
         if (idleId) GLib.source_remove(idleId)
         hyprSignals.forEach(id => hyprland.disconnect(id))
         pins.disconnect(pinsSignal)
-        monitor.disconnect(appsSignal)
+        appMonitor.disconnect(appsSignal)
     })
     update()
 

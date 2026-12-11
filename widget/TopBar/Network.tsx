@@ -1,3 +1,4 @@
+import { onUnroot } from "../Shared/onUnroot"
 import { Gtk } from "ags/gtk4"
 import GLib from "gi://GLib"
 import Network, { AccessPoint } from "../../lib/network"
@@ -301,10 +302,16 @@ export default function NetworkIndicator() {
     ])
     menubutton.set_popover(popover)
 
-    network.connect("notify::primary", updateStatus)
-    network.connect("notify::connectivity", updateStatus)
-    network.connect("notify::wifi-enabled", () => { updateWifiSwitch(); updateWifiList() })
-    network.connect("notify::wifi", updateWifiList)
+    const signals = [
+        network.connect("notify::primary", updateStatus),
+        network.connect("notify::connectivity", updateStatus),
+        network.connect("notify::wifi-enabled", () => { updateWifiSwitch(); updateWifiList() }),
+        network.connect("notify::wifi", updateWifiList),
+    ]
+    onUnroot(menubutton, () => {
+        signals.forEach(id => network.disconnect(id))
+        if (refreshStopId) GLib.source_remove(refreshStopId)
+    })
 
     updateStatus()
     updateWifiSwitch()

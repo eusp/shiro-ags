@@ -339,8 +339,5 @@ export default function AppsPanel() {
 
     render()
 
-    // @ts-ignore
-    root.searchEntry = searchEntry
-
-    return root
+    return { widget: root, searchEntry }
 }

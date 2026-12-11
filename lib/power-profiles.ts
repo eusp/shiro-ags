@@ -18,7 +18,7 @@ export const PROFILE_LABEL: Record<string, string> = {
 
 let proxy: Gio.DBusProxy | null = null
 let connecting: Promise<Gio.DBusProxy | null> | null = null
-const listeners: Array<() => void> = []
+const listeners = new Set<() => void>()
 
 function connectProxy() {
     if (proxy) return Promise.resolve(proxy)
@@ -78,6 +78,7 @@ export function cycleProfile() {
 }
 
 export function onProfileChanged(fn: () => void) {
-    listeners.push(fn)
+    listeners.add(fn)
     void connectProxy()
+    return () => { listeners.delete(fn) }
 }

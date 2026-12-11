@@ -1,3 +1,4 @@
+import { onUnroot } from "../Shared/onUnroot"
 import { Gtk } from "ags/gtk4"
 import { execAsync } from "ags/process"
 import Hyprland from "../../lib/hyprland"
@@ -121,7 +122,7 @@ export default function KeyboardLayout() {
     }
 
     listeners.add(update)
-    button.connect("destroy", () => { listeners.delete(update) })
+    onUnroot(button, () => { listeners.delete(update) })
     if (!keyboard && !pending) void refreshKeyboard()
 
     update()

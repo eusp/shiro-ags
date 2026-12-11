@@ -14,12 +14,12 @@ import SysTray from "./TopBar/SysTray"
 import RightMenuToggle from "./TopBar/RightMenuToggle"
 import KeyboardLayout from "./TopBar/KeyboardLayout"
 
-export default function TopBar(gdkmonitor: Gdk.Monitor) {
+export default function TopBar(gdkmonitor: Gdk.Monitor, name = "topbar") {
   const { TOP, LEFT, RIGHT } = Astal.WindowAnchor
 
   return (
     <Astal.Window
-      name="topbar"
+      name={name}
       cssClasses={["TopBar"]}
       visible
       gdkmonitor={gdkmonitor}
@@ -35,7 +35,7 @@ export default function TopBar(gdkmonitor: Gdk.Monitor) {
         const bar = new Gtk.CenterBox({ cssClasses: ["bar-content"] })
         bar.set_start_widget(
           <box cssClasses={["bar-left"]} halign={Gtk.Align.START} spacing={8}>
-            <Workspaces />
+            <Workspaces monitor={gdkmonitor} />
           </box> as Gtk.Widget
         )
         bar.set_center_widget(
@@ -55,11 +55,11 @@ export default function TopBar(gdkmonitor: Gdk.Monitor) {
             <NetworkIndicator />
             <BatteryIndicator />
             <UpsIndicator />
-            <RightMenuToggle />
+            <RightMenuToggle monitor={gdkmonitor} />
           </box> as Gtk.Widget
         )
         return bar
       })()}
     </Astal.Window>
-  )
+  ) as Astal.Window
 }

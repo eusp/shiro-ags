@@ -1,3 +1,4 @@
+import { onUnroot } from "../Shared/onUnroot"
 import { Gtk, Gdk } from "ags/gtk4"
 // @ts-ignore
 import GObject from "gi://GObject"
@@ -305,7 +306,7 @@ export function MediaVisualizer() {
         return GLib.SOURCE_CONTINUE
     })
 
-    container.connect("destroy", () => {
+    onUnroot(container, () => {
         destroyed = true
         GLib.source_remove(watchId)
         unwatchAudio()

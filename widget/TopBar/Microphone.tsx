@@ -1,3 +1,4 @@
+import { onUnroot } from "../Shared/onUnroot"
 import { Gtk } from "ags/gtk4"
 import { execAsync } from "ags/process"
 import Wp from "../../lib/wp"
@@ -111,7 +112,7 @@ export default function Microphone() {
     const unwatch = wp.watchAudioChanges(facilities => {
         if (["source-output", "source", "server"].some(type => facilities.has(type))) void updateLive()
     })
-    menubutton.connect("destroy", () => {
+    onUnroot(menubutton, () => {
         destroyed = true
         unwatch()
         signalIds.forEach(id => mic.disconnect(id))

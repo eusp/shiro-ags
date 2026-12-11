@@ -1,3 +1,4 @@
+import { onUnroot } from "../Shared/onUnroot"
 import { Gtk } from "ags/gtk4"
 import GLib from "gi://GLib?version=2.0"
 import Gdk from "gi://Gdk?version=4.0"
@@ -68,7 +69,7 @@ export default function Clock() {
         popoverDateLabel.label = time.format("%A, %d de %B de %Y") || ""
     }
 
-    GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1000, () => {
+    const timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1000, () => {
         updateClocks()
         return GLib.SOURCE_CONTINUE
     })
@@ -152,8 +153,10 @@ export default function Clock() {
         })
     }
 
-    notifd.connect("notified", updateNotifications)
-    notifd.connect("resolved", updateNotifications)
+    const notifSignals = [
+        notifd.connect("notified", updateNotifications),
+        notifd.connect("resolved", updateNotifications),
+    ]
     updateNotifications()
 
     // ═══════════════════════════════════════
@@ -215,5 +218,9 @@ export default function Clock() {
         popover.set_pointing_to(rect)
     })
 
+    onUnroot(menuButton, () => {
+        GLib.source_remove(timer)
+        notifSignals.forEach(id => notifd.disconnect(id))
+    })
     return menuButton
 }

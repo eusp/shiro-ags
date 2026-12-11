@@ -1,3 +1,4 @@
+import { onUnroot } from "../Shared/onUnroot"
 import { Gtk, Gdk } from "ags/gtk4"
 import Graphene from "gi://Graphene"
 import Mpris from "../../lib/mpris"
@@ -203,7 +204,7 @@ export function MediaControls() {
     let player: any = null
     // Se escucha a todos los reproductores (no solo al elegido): si empieza a
     // sonar otro, el control se pasa a ese.
-    const watched = new Set<any>()
+    const watched = new Map<(typeof mpris.players)[number], number[]>()
 
     const hasMedia = () => !!player && !!player.title && player.playbackStatus !== Mpris.PlaybackStatus.STOPPED
 
@@ -219,12 +220,17 @@ export function MediaControls() {
     }
 
     const update = () => {
+        for (const [p, ids] of watched) {
+            if (mpris.players.includes(p)) continue
+            ids.forEach(id => p.disconnect(id))
+            watched.delete(p)
+        }
         for (const p of mpris.players) {
             if (watched.has(p)) continue
-            watched.add(p)
-            for (const sig of ["notify::playback-status", "notify::title", "notify::artist", "notify::art-url"]) p.connect(sig, update)
+            const ids = ["playback-status", "title", "artist", "art-url"]
+                .map(prop => p.connect(`notify::${prop}`, update))
+            watched.set(p, ids)
         }
-        for (const p of watched) if (!mpris.players.includes(p)) watched.delete(p)
 
         const next = pick()
         if (next !== player) {
@@ -291,7 +297,17 @@ export function MediaControls() {
         widget.add_controller(motion)
     }
 
-    mpris.connect("notify::players", update)
+    const signal = mpris.connect("notify::players", update)
+    onUnroot(container, () => {
+        mpris.disconnect(signal)
+        watched.forEach((ids, p) => ids.forEach(id => p.disconnect(id)))
+        watched.clear()
+        clear(openId)
+        clear(closeId)
+        openId = closeId = 0
+        panel.popover.popdown()
+        if (panel.popover.get_parent()) panel.popover.unparent()
+    })
     update()
 
     return container

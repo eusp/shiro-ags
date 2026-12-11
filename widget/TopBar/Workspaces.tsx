@@ -1,4 +1,5 @@
-import { Gtk } from "ags/gtk4"
+import { onUnroot } from "../Shared/onUnroot"
+import { Gdk, Gtk } from "ags/gtk4"
 import GLib from "gi://GLib?version=2.0"
 import Hyprland, { Client } from "../../lib/hyprland"
 import { MenuPopover } from "../Shared/MenuPopover"
@@ -6,22 +7,32 @@ import { resolveAppIcon } from "../../lib/icons"
 
 const hypr = Hyprland.get_default()
 
-// Mismo icono real (a color) que la sidebar — ver lib/icons.ts. Se
-// cachea por clase de ventana porque la búsqueda del .desktop no es
-// gratis y este preview se reconstruye en cada hover.
-const iconCache = new Map<string, string>()
+const MIN_COUNT = 5
+const COUNT_FILE = `${GLib.get_user_state_dir()}/shiro-ags/workspaces`
+const countListeners = new Set<() => void>()
 
-function iconForClass(wmClass: string): string {
-    if (!wmClass) return "application-x-executable"
-    const cached = iconCache.get(wmClass)
-    if (cached) return cached
-
-    const found = resolveAppIcon(wmClass)
-    iconCache.set(wmClass, found)
-    return found
+function readCount() {
+    try {
+        const [ok, data] = GLib.file_get_contents(COUNT_FILE)
+        const count = ok ? parseInt(new TextDecoder().decode(data), 10) : NaN
+        return Number.isFinite(count) ? Math.max(MIN_COUNT, count) : MIN_COUNT
+    } catch { return MIN_COUNT }
 }
 
-export default function Workspaces() {
+let count = readCount()
+function setCount(n: number) {
+    n = Math.max(MIN_COUNT, n)
+    if (n === count) return
+    count = n
+    try {
+        GLib.mkdir_with_parents(GLib.path_get_dirname(COUNT_FILE), 0o755)
+        GLib.file_set_contents(COUNT_FILE, String(count))
+    } catch (e) { logError(e as Error, "workspaces: no se pudo guardar la cantidad") }
+    countListeners.forEach(update => update())
+}
+
+export default function Workspaces({ monitor }: { monitor: Gdk.Monitor }) {
+    const connector = monitor.get_connector()
     const buttons: Gtk.Button[] = []
     const circles: Gtk.Box[] = []
     const previews: Gtk.Popover[] = []
@@ -47,8 +58,9 @@ export default function Workspaces() {
                 previewBox.append(column)
             }
 
+            const icon = resolveAppIcon(c.class)
             const img = new Gtk.Image({
-                iconName: iconForClass(c.class),
+                ...(icon.startsWith("/") ? { file: icon } : { iconName: icon }),
                 pixelSize: 18,
                 tooltipText: c.title || c.class,
             })
@@ -60,23 +72,6 @@ export default function Workspaces() {
             column!.append(item)
         })
         return clients.length > 0
-    }
-
-    // ── Cantidad de workspaces: mínimo 5, se guarda entre sesiones ──
-    const MIN_COUNT = 5
-    const COUNT_FILE = `${GLib.get_user_state_dir()}/shiro-ags/workspaces`
-    const readCount = () => {
-        try {
-            const [ok, data] = GLib.file_get_contents(COUNT_FILE)
-            const n = ok ? parseInt(new TextDecoder().decode(data), 10) : NaN
-            return Number.isFinite(n) ? Math.max(MIN_COUNT, n) : MIN_COUNT
-        } catch { return MIN_COUNT }
-    }
-    const saveCount = (n: number) => {
-        try {
-            GLib.mkdir_with_parents(GLib.path_get_dirname(COUNT_FILE), 0o755)
-            GLib.file_set_contents(COUNT_FILE, String(n))
-        } catch (e) { logError(e as Error, "workspaces: no se pudo guardar la cantidad") }
     }
 
     const makeDot = (wsNumber: number) => {
@@ -139,7 +134,9 @@ export default function Workspaces() {
     const removeLastDot = () => {
         const btn = buttons.pop()!
         circles.pop()
-        previews.pop()?.unparent()
+        const preview = previews.pop()
+        preview?.popdown()
+        preview?.unparent()
         list.remove(btn)
     }
 
@@ -164,11 +161,9 @@ export default function Workspaces() {
             : "Agregar workspace",
     )
 
-    function setCount(n: number) {
-        n = Math.max(MIN_COUNT, n)
-        while (buttons.length < n) makeDot(buttons.length + 1)
-        while (buttons.length > n) removeLastDot()
-        saveCount(n)
+    function syncCount() {
+        while (buttons.length < count) makeDot(buttons.length + 1)
+        while (buttons.length > count) removeLastDot()
         updateAddTooltip()
         update()
     }
@@ -182,12 +177,12 @@ export default function Workspaces() {
         for (const c of hypr.clients || []) {
             if (c.workspace.id === last) hypr.dispatch("movetoworkspacesilent", `${target},address:${c.address}`)
         }
-        if (hypr.focusedWorkspace.id === last) hypr.dispatch("workspace", String(target))
+        if ([...hypr.monitorWorkspaces.values(), hypr.focusedWorkspace].some(ws => ws.id === last)) hypr.dispatch("workspace", String(target))
         setCount(target)
     }
 
     const update = () => {
-        const current = hypr.focusedWorkspace.id
+        const current = hypr.workspaceFor(connector).id
 
         // .active va en el círculo (ahí vive .ws-dot), no en el botón.
         circles.forEach((circle, index) => {
@@ -200,23 +195,21 @@ export default function Workspaces() {
         })
     }
 
-    // El preview de cada workspace se arma al vuelo con hypr.clients justo
-    // cuando entra el hover (buildPreview), así que no hace falta
-    // suscribirse a notify::clients aquí.
-    // Si se llegó a un workspace más alto (atajo de teclado), se agregan sus
-    // puntos. Solo aquí, no en update(): al quitar el último, el foco viejo
-    // todavía no se actualizó y lo volvería a agregar.
-    const handlerId = hypr.connect("notify::focused-workspace", () => {
-        const current = hypr.focusedWorkspace.id
-        if (current > buttons.length && current <= 20) setCount(current)
+    const syncWorkspace = () => {
+        const current = hypr.workspaceFor(connector).id
+        if (current > count && current <= 20) setCount(current)
         else update()
+    }
+    const workspaceSignals = ["monitors", "focused-workspace"]
+        .map(prop => hypr.connect(`notify::${prop}`, syncWorkspace))
+    countListeners.add(syncCount)
+    onUnroot(list, () => {
+        workspaceSignals.forEach(id => hypr.disconnect(id))
+        countListeners.delete(syncCount)
+        while (buttons.length) removeLastDot()
     })
 
-    list.connect("destroy", () => {
-        hypr.disconnect(handlerId)
-    })
-
-    setCount(readCount())
-
+    syncCount()
+    syncWorkspace()
     return list
 }

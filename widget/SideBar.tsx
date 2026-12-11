@@ -5,12 +5,12 @@ import { MediaControls } from "./SideBar/MediaControls"
 import { MediaVisualizer } from "./SideBar/MediaVisualizer"
 import AppList from "./SideBar/AppList"
 
-export default function SideBar(gdkmonitor: Gdk.Monitor) {
+export default function SideBar(gdkmonitor: Gdk.Monitor, name = "sidebar") {
     const { TOP, BOTTOM, LEFT } = Astal.WindowAnchor
 
     return (
         <Astal.Window
-            name="sidebar"
+            name={name}
             cssClasses={["SideBar"]}
             visible
             gdkmonitor={gdkmonitor}
@@ -25,7 +25,7 @@ export default function SideBar(gdkmonitor: Gdk.Monitor) {
                 spacing={10}
             >
                 {/* TOP - App Shortcuts */}
-                <AppList />
+                <AppList monitor={gdkmonitor} />
 
                 {/* CENTER - Media Visualizer */}
                 <MediaVisualizer />
@@ -34,5 +34,5 @@ export default function SideBar(gdkmonitor: Gdk.Monitor) {
                 <MediaControls />
             </box>
         </Astal.Window>
-    )
+    ) as Astal.Window
 }

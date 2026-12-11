@@ -42,8 +42,6 @@ export default function BatteryAlertOverlay(gdkmonitor: Gdk.Monitor) {
     card.append(subtitle)
     card.append(closeBtn)
 
-    const { width: monWidth, height: monHeight } = gdkmonitor.get_geometry()
-
     const overlayWindow = (
         <Astal.Window
             name="battery-alert-overlay"
@@ -60,7 +58,6 @@ export default function BatteryAlertOverlay(gdkmonitor: Gdk.Monitor) {
         </Astal.Window>
     ) as Astal.Window
 
-    overlayWindow.set_default_size(monWidth, monHeight)
 
     closeBtn.connect("clicked", () => {
         overlayWindow.visible = false
