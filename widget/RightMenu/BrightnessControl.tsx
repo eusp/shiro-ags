@@ -1,74 +1,108 @@
 import { Gtk } from "ags/gtk4"
-import { exec, execAsync } from "ags/process"
+import { execAsync } from "ags/process"
 import GLib from "gi://GLib?version=2.0"
 import GObject from "gi://GObject?version=2.0"
 
 const POLL_MS = 2000
 const DEBOUNCE_MS = 80
 
-let device = ""
-
-function readBrightness(): number | null {
-    try {
-        const out = exec(`brightnessctl -m -c backlight -l`).trim()
-        if (!out) return null
-        const [name, , current, , max] = out.split("\n")[0].split(",")
-        device = name
-        const cur = parseInt(current, 10)
-        const maxVal = parseInt(max, 10)
-        if (!maxVal) return null
-        return cur / maxVal
-    } catch {
-        return null
-    }
+async function readBrightness() {
+    const output = await execAsync(["brightnessctl", "-m", "-c", "backlight", "-l"])
+    const [device, , current, , max] = output.trim().split("\n")[0].split(",")
+    const value = Number(current) / Number(max)
+    return device && Number.isFinite(value) ? { device, value } : null
 }
 
 export default function BrightnessControl() {
-    const initial = readBrightness()
-    if (initial === null) return <box />
+    if (!GLib.find_program_in_path("brightnessctl")) return <box />
 
     const icon = new Gtk.Image({
         iconName: "display-brightness-symbolic",
-        cssClasses: ["toggle-icon"]
+        cssClasses: ["toggle-icon"],
     })
-
     const slider = new Gtk.Scale({
         orientation: Gtk.Orientation.HORIZONTAL,
         draw_value: false,
         hexpand: true,
-        cssClasses: ["toggle-slider"]
+        cssClasses: ["toggle-slider"],
     })
-
     slider.set_range(0, 1)
-    slider.set_value(initial)
 
+    const row = new Gtk.Box({
+        cssClasses: ["quick-settings-item", "brightness-control-item"],
+        spacing: 12,
+    })
+    row.append(icon)
+    row.append(slider)
+
+    let device = ""
     let debounceId = 0
+    let pollId = 0
+    let reading = false
+    let writing = false
+    let pendingValue: number | null = null
+    let revision = 0
+
+    const refresh = async () => {
+        if (reading || writing || debounceId) return
+        reading = true
+        const requestedAt = revision
+        try {
+            const brightness = await readBrightness()
+            if (!row.get_mapped() || requestedAt !== revision) return
+            device = brightness?.device ?? ""
+            icon.visible = slider.visible = !!brightness
+            if (brightness) {
+                GObject.signal_handler_block(slider, handlerId)
+                slider.set_value(brightness.value)
+                GObject.signal_handler_unblock(slider, handlerId)
+            }
+        } catch {
+            if (requestedAt === revision) icon.visible = slider.visible = false
+        } finally {
+            reading = false
+        }
+    }
+
+    const write = async () => {
+        if (writing || pendingValue === null || debounceId) return
+        const value = pendingValue
+        pendingValue = null
+        writing = true
+        try {
+            await execAsync(["brightnessctl", "-d", device, "set", `${Math.round(value * 100)}%`])
+        } catch (error) {
+            logError(error as Error, "brightness: could not set backlight")
+        } finally {
+            writing = false
+            if (pendingValue !== null) void write()
+            else if (row.get_mapped()) void refresh()
+        }
+    }
+
+    icon.visible = slider.visible = false
     const handlerId = slider.connect("value-changed", () => {
-        const val = slider.get_value()
+        if (!device) return
+        revision++
+        pendingValue = slider.get_value()
         if (debounceId) GLib.source_remove(debounceId)
         debounceId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, DEBOUNCE_MS, () => {
             debounceId = 0
-            execAsync(`brightnessctl -d ${device} set ${Math.round(val * 100)}%`).catch(() => { })
+            void write()
             return GLib.SOURCE_REMOVE
         })
     })
 
-    // Keep in sync with brightness changed externally (hardware keys, other tools)
-    GLib.timeout_add(GLib.PRIORITY_DEFAULT, POLL_MS, () => {
-        if (debounceId) return GLib.SOURCE_CONTINUE
-        const val = readBrightness()
-        if (val !== null && Math.abs(val - slider.get_value()) > 0.01) {
-            GObject.signal_handler_block(slider, handlerId)
-            slider.set_value(val)
-            GObject.signal_handler_unblock(slider, handlerId)
-        }
-        return GLib.SOURCE_CONTINUE
+    row.connect("map", () => {
+        void refresh()
+        pollId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, POLL_MS, () => {
+            void refresh()
+            return GLib.SOURCE_CONTINUE
+        })
     })
-
-    return (
-        <box cssClasses={["quick-settings-item", "brightness-control-item"]} spacing={12}>
-            {icon}
-            {slider}
-        </box>
-    )
+    row.connect("unmap", () => {
+        if (pollId) GLib.source_remove(pollId)
+        pollId = 0
+    })
+    return row
 }

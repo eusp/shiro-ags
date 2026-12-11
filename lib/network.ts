@@ -5,6 +5,7 @@
 import GObject from "gi://GObject"
 import GLib from "gi://GLib?version=2.0"
 import Gio from "gi://Gio?version=2.0"
+import { openProxy } from "./dbus"
 
 const NM_BUS = "org.freedesktop.NetworkManager"
 const NM_PATH = "/org/freedesktop/NetworkManager"
@@ -19,18 +20,15 @@ const DEVICE_TYPE_ETHERNET = 1
 const DEVICE_TYPE_WIFI = 2
 const DEVICE_STATE_ACTIVATED = 100
 
-function proxy(busName: string, path: string, iface: string): any {
-    return Gio.DBusProxy.new_for_bus_sync(Gio.BusType.SYSTEM, Gio.DBusProxyFlags.NONE, null, busName, path, iface, null)
+Gio._promisify(Gio.DBusProxy.prototype, "call", "call_finish")
+Gio._promisify(Gio.DBusConnection.prototype, "call", "call_finish")
+
+function proxy(path: string, iface: string) {
+    return openProxy(Gio.BusType.SYSTEM, NM_BUS, path, iface)
 }
 
-function setProp(busName: string, path: string, iface: string, propName: string, value: GLib.Variant) {
-    const p = proxy(busName, path, "org.freedesktop.DBus.Properties")
-    p.call_sync("Set", new GLib.Variant("(ssv)", [iface, propName, value]), Gio.DBusCallFlags.NONE, -1, null)
-}
-
-function readProp(p: any, name: string): any {
-    const v = p?.get_cached_property(name)
-    return v ? v.deep_unpack() : null
+function readProp(p: Gio.DBusProxy | null, name: string): any {
+    return p?.get_cached_property(name)?.deep_unpack() ?? null
 }
 
 function decodeSsid(bytes: number[] | null): string {
@@ -55,9 +53,8 @@ export class AccessPoint {
     security: number
     iconName: string
 
-    constructor(path: string) {
-        this.path = path
-        const p = proxy(NM_BUS, path, AP_IFACE)
+    constructor(p: Gio.DBusProxy) {
+        this.path = p.get_object_path()
         this.ssid = decodeSsid(readProp(p, "Ssid"))
         this.bssid = readProp(p, "HwAddress") || ""
         this.strength = readProp(p, "Strength") || 0
@@ -81,16 +78,27 @@ class WifiDevice extends GObject.Object {
         )
     }
 
-    private _proxy: any
+    private _proxy: Gio.DBusProxy
+    private _proxySignal: number
+    private _aps = new Map<string, { proxy: Gio.DBusProxy; signal: number }>()
+    private _pending = new Set<string>()
+    private _closed = false
     private _accessPoints: AccessPoint[] = []
     private _ssid = ""
     private _iconName = "network-wireless-offline-symbolic"
 
-    constructor(devicePath: string) {
+    constructor(device: Gio.DBusProxy) {
         super()
-        this._proxy = proxy(NM_BUS, devicePath, WIRELESS_IFACE)
-        this._proxy.connect("g-properties-changed", () => this._refresh())
-        this._refresh()
+        this._proxy = device
+        this._proxySignal = device.connect("g-properties-changed", () => this._syncAccessPoints())
+        this._syncAccessPoints()
+    }
+
+    disposeDevice() {
+        this._closed = true
+        this._proxy.disconnect(this._proxySignal)
+        for (const entry of this._aps.values()) entry.proxy.disconnect(entry.signal)
+        this._aps.clear()
     }
 
     get access_points() {
@@ -105,34 +113,60 @@ class WifiDevice extends GObject.Object {
         return this._iconName
     }
 
-    scan() {
+    async scan() {
         try {
-            this._proxy.call("RequestScan", new GLib.Variant("(a{sv})", [{}]), Gio.DBusCallFlags.NONE, -1, null, null)
+            await this._proxy.call("RequestScan", new GLib.Variant("(a{sv})", [{}]),
+                Gio.DBusCallFlags.NONE, 5000, null)
         } catch (e) {
             logError(e as Error, "network: scan failed")
         }
     }
 
+    private _paths(): string[] {
+        const paths: string[] = readProp(this._proxy, "AccessPoints") ?? []
+        const active = readProp(this._proxy, "ActiveAccessPoint")
+        return active && active !== "/" && !paths.includes(active) ? [...paths, active] : paths
+    }
+
+    private _syncAccessPoints() {
+        const paths = new Set(this._paths())
+        for (const [path, entry] of this._aps) {
+            if (paths.has(path)) continue
+            entry.proxy.disconnect(entry.signal)
+            this._aps.delete(path)
+        }
+
+        for (const path of paths) {
+            if (this._aps.has(path) || this._pending.has(path)) continue
+            this._pending.add(path)
+            void proxy(path, AP_IFACE).then(ap => {
+                if (this._closed || !this._paths().includes(path)) return
+                const signal = ap.connect("g-properties-changed", () => this._refresh())
+                this._aps.set(path, { proxy: ap, signal })
+                this._refresh()
+            }).catch(e => logError(e, `network: could not read access point ${path}`))
+                .finally(() => this._pending.delete(path))
+        }
+        this._refresh()
+    }
+
     private _refresh() {
-        const apPaths: string[] = readProp(this._proxy, "AccessPoints") || []
-        this._accessPoints = apPaths
-            .map((p) => {
-                try {
-                    return new AccessPoint(p)
-                } catch (e) {
-                    return null
-                }
-            })
-            .filter((a): a is AccessPoint => a !== null)
-
+        const points = [...this._aps.values()].map(entry => new AccessPoint(entry.proxy))
         const activePath = readProp(this._proxy, "ActiveAccessPoint")
-        const active = activePath && activePath !== "/" ? this._accessPoints.find((a) => a.path === activePath) : null
-        this._ssid = active?.ssid || ""
-        this._iconName = active?.iconName || "network-wireless-offline-symbolic"
+        const active = points.find(ap => ap.path === activePath)
+        const ssid = active?.ssid ?? ""
+        const icon = active?.iconName ?? "network-wireless-offline-symbolic"
+        const pointsChanged = JSON.stringify(points) !== JSON.stringify(this._accessPoints)
+        const ssidChanged = ssid !== this._ssid
+        const iconChanged = icon !== this._iconName
 
-        this.notify("access-points")
-        this.notify("ssid")
-        this.notify("icon-name")
+        this._accessPoints = points
+        this._ssid = ssid
+        this._iconName = icon
+
+        if (pointsChanged) this.notify("access-points")
+        if (ssidChanged) this.notify("ssid")
+        if (iconChanged) this.notify("icon-name")
     }
 }
 
@@ -160,7 +194,11 @@ class Network extends GObject.Object {
         return Network._instance
     }
 
-    private _nmProxy: any
+    private _nmProxy: Gio.DBusProxy | null = null
+    private _devices = new Map<string, { proxy: Gio.DBusProxy; signal: number }>()
+    private _deviceProbes = new Set<string>()
+    private _wifiPath: string | null = null
+    private _wifiSignals: number[] = []
     private _wifiDevice: InstanceType<typeof WifiDevice> | null = null
     private _wiredActive = false
     private _connectivity = Connectivity.UNKNOWN
@@ -169,13 +207,7 @@ class Network extends GObject.Object {
 
     constructor() {
         super()
-        // Deferred: NM D-Bus setup is synchronous and can take a noticeable
-        // moment, which would otherwise block the whole UI from becoming
-        // interactive until every panel singleton like this one finishes.
-        GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
-            this._connect()
-            return GLib.SOURCE_REMOVE
-        })
+        void this._connect()
     }
 
     get wifi() {
@@ -201,9 +233,13 @@ class Network extends GObject.Object {
         return this._wifiEnabled
     }
 
-    setWifiEnabled(enabled: boolean) {
+    async setWifiEnabled(enabled: boolean) {
         try {
-            setProp(NM_BUS, NM_PATH, NM_IFACE, "WirelessEnabled", new GLib.Variant("b", enabled))
+            const connection = this._nmProxy?.get_connection()
+            if (!connection) return
+            await connection.call(NM_BUS, NM_PATH, "org.freedesktop.DBus.Properties", "Set",
+                new GLib.Variant("(ssv)", [NM_IFACE, "WirelessEnabled", new GLib.Variant("b", enabled)]),
+                null, Gio.DBusCallFlags.NONE, 5000, null)
         } catch (e) {
             logError(e as Error, "network: could not toggle wifi radio")
         }
@@ -214,50 +250,102 @@ class Network extends GObject.Object {
         return { type: this._primaryType, wifi: this._primaryType === "WIFI" ? this._wifiDevice : null }
     }
 
-    private _connect() {
+    private async _connect() {
         try {
-            this._nmProxy = proxy(NM_BUS, NM_PATH, NM_IFACE)
-            this._nmProxy.connect("g-properties-changed", () => this._refresh())
-            this._discoverDevices()
-            this._refresh()
+            this._nmProxy = await proxy(NM_PATH, NM_IFACE)
+            const sync = () => {
+                this._refresh()
+                this._discoverDevices()
+            }
+            this._nmProxy.connect("g-properties-changed", sync)
+            this._nmProxy.connect("notify::g-name-owner", sync)
+            sync()
         } catch (e) {
             logError(e as Error, "network: could not connect to NetworkManager")
         }
     }
 
+    private _devicePaths(): string[] {
+        return readProp(this._nmProxy, "Devices") ?? []
+    }
+
     private _discoverDevices() {
-        const devicePaths: string[] = readProp(this._nmProxy, "Devices") || []
-        for (const path of devicePaths) {
-            try {
-                const devProxy = proxy(NM_BUS, path, DEVICE_IFACE)
-                const type = readProp(devProxy, "DeviceType")
-
-                if (type === DEVICE_TYPE_WIFI && !this._wifiDevice) {
-                    this._wifiDevice = new WifiDevice(path)
-                    this._wifiDevice.connect("notify::ssid", () => {
-                        this.notify("wifi")
-                        this.notify("primary")
-                    })
-                    this._wifiDevice.connect("notify::access-points", () => this.notify("wifi"))
-                }
-
-                if (type === DEVICE_TYPE_ETHERNET) {
-                    const refreshWired = () => {
-                        const active = readProp(devProxy, "State") === DEVICE_STATE_ACTIVATED
-                        if (active !== this._wiredActive) {
-                            this._wiredActive = active
-                            this.notify("wired")
-                            // Ethernet just came up: prefer the wired link and free the wifi radio.
-                            if (active && this._wifiEnabled) this.setWifiEnabled(false)
-                        }
-                    }
-                    devProxy.connect("g-properties-changed", refreshWired)
-                    refreshWired()
-                }
-            } catch (e) {
-                logError(e as Error, `network: could not probe device ${path}`)
-            }
+        const paths = new Set(this._devicePaths())
+        if (this._wifiPath && !paths.has(this._wifiPath)) this._setWifi(null)
+        for (const [path, entry] of this._devices) {
+            if (paths.has(path)) continue
+            entry.proxy.disconnect(entry.signal)
+            this._devices.delete(path)
         }
+        this._refreshWired()
+
+        for (const path of paths) {
+            if (this._devices.has(path) || this._deviceProbes.has(path)) continue
+            this._deviceProbes.add(path)
+            void proxy(path, DEVICE_IFACE).then(device => {
+                if (!this._devicePaths().includes(path)) return
+                const signal = device.connect("g-properties-changed", () => this._refreshWired())
+                this._devices.set(path, { proxy: device, signal })
+                this._refreshWired()
+            }).catch(e => logError(e, `network: could not probe device ${path}`))
+                .finally(() => {
+                    this._deviceProbes.delete(path)
+                    void this._connectWifi()
+                })
+        }
+        void this._connectWifi()
+    }
+
+    private _connectingWifi = false
+
+    private async _connectWifi() {
+        if (this._wifiDevice || this._connectingWifi) return
+        const path = this._devicePaths().find(path =>
+            readProp(this._devices.get(path)?.proxy ?? null, "DeviceType") === DEVICE_TYPE_WIFI)
+        if (!path) return
+
+        this._connectingWifi = true
+        try {
+            const device = await proxy(path, WIRELESS_IFACE)
+            if (this._devicePaths().includes(path)) this._setWifi(new WifiDevice(device), path)
+        } catch (e) {
+            logError(e as Error, `network: could not connect Wi-Fi device ${path}`)
+        } finally {
+            this._connectingWifi = false
+            if (!this._devicePaths().includes(path)) void this._connectWifi()
+        }
+    }
+
+    private _setWifi(device: WifiDevice | null, path: string | null = null) {
+        const previous = this._wifiDevice
+        if (previous) {
+            this._wifiSignals.forEach(id => previous.disconnect(id))
+            previous.disposeDevice()
+        }
+
+        this._wifiDevice = device
+        this._wifiPath = path
+        const update = () => {
+            this.notify("wifi")
+            this.notify("primary")
+        }
+        this._wifiSignals = device ? [
+            device.connect("notify::ssid", update),
+            device.connect("notify::icon-name", update),
+            device.connect("notify::access-points", () => this.notify("wifi")),
+        ] : []
+        update()
+    }
+
+    private _refreshWired() {
+        const active = [...this._devices.values()].some(({ proxy: device }) =>
+            readProp(device, "DeviceType") === DEVICE_TYPE_ETHERNET &&
+            readProp(device, "State") === DEVICE_STATE_ACTIVATED)
+        if (active === this._wiredActive) return
+        this._wiredActive = active
+        this.notify("wired")
+        // Prefer the wired link when it first comes up.
+        if (active && this._wifiEnabled) void this.setWifiEnabled(false)
     }
 
     private _refresh() {

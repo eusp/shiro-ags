@@ -3,6 +3,7 @@
 // binding is only available bundled with an old, unrelated astal-libs build
 // and drifts out of sync with the system's actual astal/Hyprland versions —
 // this avoids that dependency entirely.
+import { execAsync } from "ags/process"
 import GObject from "gi://GObject"
 import GLib from "gi://GLib?version=2.0"
 import Gio from "gi://Gio?version=2.0"
@@ -12,16 +13,16 @@ export interface HyprWorkspace {
     name: string
 }
 
-function hyprctlJson(...args: string[]): any {
+async function hyprctlJson(...args: string[]): Promise<any> {
     try {
-        const proc = Gio.Subprocess.new(["hyprctl", "-j", ...args], Gio.SubprocessFlags.STDOUT_PIPE)
-        const [, stdout] = proc.communicate_utf8(null, null)
-        return stdout ? JSON.parse(stdout) : null
+        return JSON.parse(await execAsync(["hyprctl", "-j", ...args]))
     } catch (e) {
-        logError(e as Error, "hyprland: hyprctlJson failed")
+        logError(e as Error, `hyprland: ${args[0]} failed`)
         return null
     }
 }
+
+const SNAPSHOT_EVENT = /^(workspace|focusedmon|activewindow|openwindow|closewindow|movewindow|windowtitle|activespecial|createworkspace|destroyworkspace|renameworkspace|moveworkspace|monitoradded|monitorremoved)(v2)?>>/
 
 // Hyprland >= 0.55's `hyprctl dispatch <str>` evaluates <str> as Lua
 // (`hl.dispatch(<str>)`) instead of the old flat "dispatcher name + args" CLI
@@ -67,16 +68,11 @@ function hyprctlDispatch(dispatcher: string, args = "") {
         logError(new Error(`unknown dispatcher "${dispatcher}"`), "hyprland: dispatch failed")
         return
     }
-    try {
-        // hyprctl prints "ok" on success; pipe it instead of NONE so it doesn't
-        // leak into whatever terminal ags happens to be attached to.
-        Gio.Subprocess.new(
-            ["hyprctl", "dispatch", expr],
-            Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE,
-        )
-    } catch (e) {
-        logError(e as Error, "hyprland: dispatch failed")
-    }
+    execAsync(["hyprctl", "dispatch", expr])
+        .then(output => {
+            if (output.trim() !== "ok") throw new Error(output.trim() || "empty response")
+        })
+        .catch(error => logError(error, `hyprland: ${dispatcher} failed`))
 }
 
 export class Client {
@@ -104,6 +100,7 @@ class Hyprland extends GObject.Object {
         GObject.registerClass(
             {
                 GTypeName: "ShiroHyprland",
+                Signals: { "keyboard-changed": {} },
                 Properties: {
                     clients: GObject.ParamSpec.jsobject("clients", "clients", "clients", GObject.ParamFlags.READABLE),
                     "focused-client": GObject.ParamSpec.jsobject(
@@ -128,17 +125,14 @@ class Hyprland extends GObject.Object {
     private _focusedClient: Client | null = null
     private _focusedWorkspace: HyprWorkspace = { id: 1, name: "1" }
     private _refreshPending = false
+    private _refreshing = false
+    private _refreshTimer = 0
+    private _connection: Gio.SocketConnection | null = null
 
     constructor() {
         super()
-        // Deferred: `_refresh()` shells out to `hyprctl` synchronously,
-        // which would otherwise block the UI from becoming interactive
-        // at startup.
-        GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
-            this._refresh()
-            this._listen()
-            return GLib.SOURCE_REMOVE
-        })
+        this._scheduleRefresh()
+        this._listen()
     }
 
     get clients() {
@@ -157,85 +151,100 @@ class Hyprland extends GObject.Object {
         hyprctlDispatch(dispatcher, args)
     }
 
-    get_cursor_position() {
-        const pos = hyprctlJson("cursorpos")
-        return { x: pos?.x ?? 0, y: pos?.y ?? 0 }
+    async get_cursor_position(): Promise<{ x: number; y: number } | null> {
+        const pos = await hyprctlJson("cursorpos")
+        return Number.isFinite(pos?.x) && Number.isFinite(pos?.y) ? pos : null
     }
 
-    private _refresh() {
-        const rawClients: any[] = hyprctlJson("clients") || []
-        this._clients = rawClients.map((c) => new Client(c))
+    private async _refresh() {
+        this._refreshing = true
+        this._refreshPending = false
+        try {
+            const [rawClients, rawActive, rawWs] = await Promise.all([
+                hyprctlJson("clients"),
+                hyprctlJson("activewindow"),
+                hyprctlJson("activeworkspace"),
+            ])
+            const clients = Array.isArray(rawClients) ? rawClients.map(c => new Client(c)) : this._clients
+            const focused = rawActive === null ? this._focusedClient : rawActive.address
+                ? clients.find(c => c.address === rawActive.address) ?? new Client(rawActive)
+                : null
+            const clientsChanged = JSON.stringify(clients) !== JSON.stringify(this._clients)
+            const focusChanged = JSON.stringify(focused) !== JSON.stringify(this._focusedClient)
+            const workspaceChanged = rawWs?.id > 0 &&
+                (rawWs.id !== this._focusedWorkspace.id || rawWs.name !== this._focusedWorkspace.name)
 
-        const rawActive = hyprctlJson("activewindow")
-        this._focusedClient = rawActive?.address
-            ? this._clients.find((c) => c.address === rawActive.address) || new Client(rawActive)
-            : null
+            if (clientsChanged) this._clients = clients
+            if (focusChanged) this._focusedClient = focused
+            // Keep the regular workspace highlighted while a special workspace is open.
+            if (workspaceChanged) this._focusedWorkspace = { id: rawWs.id, name: rawWs.name }
 
-        const rawWs = hyprctlJson("activeworkspace")
-        if (rawWs) this._focusedWorkspace = { id: rawWs.id, name: rawWs.name }
-
-        this.notify("clients")
-        this.notify("focused-client")
-        this.notify("focused-workspace")
+            if (clientsChanged) this.notify("clients")
+            if (focusChanged) this.notify("focused-client")
+            if (workspaceChanged) this.notify("focused-workspace")
+        } finally {
+            this._refreshing = false
+            if (this._refreshPending) this._scheduleRefresh()
+        }
     }
 
-    // Hyprland's event socket can fire several events in a burst (e.g. on
-    // workspace switch: workspace>>, activewindow>>, focusedmon>>). Debounce
-    // so a single burst triggers one hyprctl round-trip, not three.
     private _scheduleRefresh() {
-        if (this._refreshPending) return
         this._refreshPending = true
-        GLib.timeout_add(GLib.PRIORITY_DEFAULT, 30, () => {
-            this._refreshPending = false
-            this._refresh()
+        if (this._refreshing || this._refreshTimer) return
+        this._refreshTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 30, () => {
+            this._refreshTimer = 0
+            void this._refresh()
             return GLib.SOURCE_REMOVE
         })
     }
 
     private _listen() {
-        const sigDir = `${GLib.getenv("XDG_RUNTIME_DIR")}/hypr/${GLib.getenv("HYPRLAND_INSTANCE_SIGNATURE")}`
-        const sockPath = `${sigDir}/.socket2.sock`
+        const runtime = GLib.getenv("XDG_RUNTIME_DIR")
+        const signature = GLib.getenv("HYPRLAND_INSTANCE_SIGNATURE")
+        if (!runtime || !signature) return
+        const address = Gio.UnixSocketAddress.new(`${runtime}/hypr/${signature}/.socket2.sock`)
+        const client = new Gio.SocketClient()
+        const decoder = new TextDecoder()
 
-        const connect = () => {
-            try {
-                const address = Gio.UnixSocketAddress.new(sockPath)
-                const client = new Gio.SocketClient()
-                const conn = client.connect(address, null)
-                const dis = new Gio.DataInputStream({ base_stream: conn.get_input_stream() })
-
-                const readLine = () => {
-                    dis.read_line_async(GLib.PRIORITY_DEFAULT, null, (_src, res) => {
-                        let line: string | null
-                        try {
-                            ;[line] = dis.read_line_finish_utf8(res)
-                        } catch (e) {
-                            line = null
-                        }
-
-                        if (line === null) {
-                            // Socket closed — Hyprland reloaded or restarted. Retry shortly.
-                            GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 1, () => {
-                                connect()
-                                return GLib.SOURCE_REMOVE
-                            })
-                            return
-                        }
-
-                        this._scheduleRefresh()
-                        readLine()
-                    })
-                }
-
-                readLine()
-            } catch (e) {
-                logError(e as Error, "hyprland: could not connect to event socket, retrying")
-                GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 2, () => {
-                    connect()
-                    return GLib.SOURCE_REMOVE
-                })
-            }
+        const retry = () => {
+            this._connection?.close_async(GLib.PRIORITY_DEFAULT, null, (connection, result) => {
+                try { connection?.close_finish(result) } catch { /* already disconnected */ }
+            })
+            this._connection = null
+            GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 2, () => {
+                connect()
+                return GLib.SOURCE_REMOVE
+            })
         }
 
+        const connect = () => client.connect_async(address, null, (_client, result) => {
+            try {
+                this._connection = client.connect_finish(result)
+            } catch (e) {
+                logError(e as Error, "hyprland: could not connect to event socket, retrying")
+                retry()
+                return
+            }
+            const stream = new Gio.DataInputStream({ base_stream: this._connection.get_input_stream() })
+            const readLine = () => stream.read_line_async(GLib.PRIORITY_DEFAULT, null, (_stream, result) => {
+                try {
+                    const [bytes] = stream.read_line_finish(result)
+                    if (bytes) {
+                        const line = decoder.decode(bytes)
+                        if (SNAPSHOT_EVENT.test(line)) this._scheduleRefresh()
+                        if (/^(activelayout|configreloaded)>>/.test(line)) this.emit("keyboard-changed")
+                        readLine()
+                        return
+                    }
+                } catch (e) {
+                    logError(e as Error, "hyprland: event socket read failed")
+                }
+                retry()
+            })
+            this._scheduleRefresh()
+            this.emit("keyboard-changed")
+            readLine()
+        })
         connect()
     }
 }

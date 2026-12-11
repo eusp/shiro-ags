@@ -2,6 +2,7 @@
 // powerprofilesctl). Cambiarlos no pide contraseña desde la sesión del usuario.
 import GLib from "gi://GLib?version=2.0"
 import Gio from "gi://Gio?version=2.0"
+import { openProxy } from "./dbus"
 
 const BUS_NAME = "org.freedesktop.UPower.PowerProfiles"
 const OBJECT_PATH = "/org/freedesktop/UPower/PowerProfiles"
@@ -15,39 +16,46 @@ export const PROFILE_LABEL: Record<string, string> = {
     "performance": "Rendimiento",
 }
 
-let proxy: any = null
+let proxy: Gio.DBusProxy | null = null
+let connecting: Promise<Gio.DBusProxy | null> | null = null
 const listeners: Array<() => void> = []
 
-function getProxy() {
-    if (proxy) return proxy
-    try {
-        proxy = Gio.DBusProxy.new_for_bus_sync(
-            Gio.BusType.SYSTEM, Gio.DBusProxyFlags.NONE, null,
-            BUS_NAME, OBJECT_PATH, IFACE, null,
-        )
-        proxy.connect("g-properties-changed", () => listeners.forEach(fn => fn()))
-    } catch (e) {
-        logError(e as Error, "power-profiles: no se pudo conectar")
-        proxy = null
+function connectProxy() {
+    if (proxy) return Promise.resolve(proxy)
+    if (!connecting) {
+        connecting = openProxy(Gio.BusType.SYSTEM, BUS_NAME, OBJECT_PATH, IFACE, Gio.DBusProxyFlags.NONE)
+            .then(p => {
+                proxy = p
+                const update = () => listeners.forEach(fn => fn())
+                p.connect("g-properties-changed", update)
+                p.connect("notify::g-name-owner", update)
+                update()
+                return p
+            })
+            .catch(e => {
+                logError(e, "power-profiles: no se pudo conectar")
+                return null
+            })
+            .finally(() => { connecting = null })
     }
-    return proxy
+    return connecting
 }
 
 // null si el servicio no existe (por ejemplo en la PC sin power-profiles-daemon)
 export function activeProfile(): Profile | null {
-    const v = getProxy()?.get_cached_property("ActiveProfile")
+    const v = proxy?.get_cached_property("ActiveProfile")
     return v ? (v.deep_unpack() as Profile) : null
 }
 
 export function availableProfiles(): Profile[] {
-    const v = getProxy()?.get_cached_property("Profiles")
+    const v = proxy?.get_cached_property("Profiles")
     if (!v) return []
-    return v.recursiveUnpack().map((p: any) => p.Profile as Profile)
+    return (v.recursiveUnpack() as Array<{ Profile: Profile }>).map((p: any) => p.Profile as Profile)
 }
 
-export function setProfile(profile: Profile) {
-    const p = getProxy()
-    if (!p) return
+export async function setProfile(profile: Profile) {
+    const p = await connectProxy()
+    if (!p?.get_name_owner()) return
     p.call(
         "org.freedesktop.DBus.Properties.Set",
         new GLib.Variant("(ssv)", [IFACE, "ActiveProfile", new GLib.Variant("s", profile)]),
@@ -70,6 +78,6 @@ export function cycleProfile() {
 }
 
 export function onProfileChanged(fn: () => void) {
-    getProxy()
     listeners.push(fn)
+    void connectProxy()
 }

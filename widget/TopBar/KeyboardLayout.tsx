@@ -1,6 +1,6 @@
 import { Gtk } from "ags/gtk4"
-import { exec, execAsync } from "ags/process"
-import GLib from "gi://GLib?version=2.0"
+import { execAsync } from "ags/process"
+import Hyprland from "../../lib/hyprland"
 import { MenuPopover } from "../Shared/MenuPopover"
 
 // Código corto (barra) y nombre (menú) de cada distribución
@@ -30,25 +30,45 @@ const layoutInfo = (id: string) => LAYOUTS[id] ?? { code: id.toUpperCase(), name
 // mientras el teclado real (el único que Hyprland marca con
 // "main": true) seguía siempre en inglés. Hay que buscar ese, no
 // asumir el primero de la lista.
-function getMainKeyboard(): any | null {
-    try {
-        const data = JSON.parse(exec("hyprctl devices -j"))
-        const keyboards: any[] = data?.keyboards || []
-        return keyboards.find(k => k?.main) || keyboards[0] || null
-    } catch {
-        return null
+interface Keyboard {
+    name: string
+    layout: string
+    active_layout_index: number
+    main: boolean
+}
+
+const hyprland = Hyprland.get_default()
+let keyboard: Keyboard | null = null
+let pending: Promise<void> | null = null
+let refreshAgain = false
+const listeners = new Set<() => void>()
+
+function refreshKeyboard() {
+    if (pending) {
+        refreshAgain = true
+        return pending
     }
+    pending = (async () => {
+        do {
+            refreshAgain = false
+            try {
+                const data = JSON.parse(await execAsync(["hyprctl", "devices", "-j"]))
+                const keyboards: Keyboard[] = data.keyboards ?? []
+                keyboard = keyboards.find(k => k.main) ?? keyboards[0] ?? null
+                listeners.forEach(update => update())
+            } catch (error) {
+                logError(error as Error, "keyboard: could not read devices")
+            }
+        } while (refreshAgain)
+    })().finally(() => { pending = null })
+    return pending
 }
 
-function getKeyboardDevice(): string | null {
-    return getMainKeyboard()?.name || null
-}
+hyprland.connect("keyboard-changed", refreshKeyboard)
 
-// Distribuciones configuradas en Hyprland ("us,es") y cuál está activa
-function readLayouts(): { ids: string[]; active: number } {
-    const kb = getMainKeyboard()
-    const ids = String(kb?.layout || "us").split(",").map((x: string) => x.trim()).filter(Boolean)
-    return { ids, active: kb?.active_layout_index ?? 0 }
+function readLayouts() {
+    const ids = (keyboard?.layout || "us").split(",").map(id => id.trim()).filter(Boolean)
+    return { ids, active: keyboard?.active_layout_index ?? 0 }
 }
 
 export default function KeyboardLayout() {
@@ -64,10 +84,10 @@ export default function KeyboardLayout() {
     button.set_popover(popover)
 
     const select = (index: number) => {
-        const device = getKeyboardDevice()
+        const device = keyboard?.name
         if (!device) return
         execAsync(["hyprctl", "switchxkblayout", device, String(index)])
-            .then(update)
+            .then(refreshKeyboard)
             .catch(e => logError(e, "keyboard: switch layout failed"))
         popover.popdown()
     }
@@ -86,19 +106,23 @@ export default function KeyboardLayout() {
             list.append(btn)
         })
     }
-    popover.connect("notify::visible", () => { if (popover.visible) buildList() })
+    popover.connect("notify::visible", () => {
+        if (!popover.visible) return
+        buildList()
+        void refreshKeyboard()
+    })
 
     const update = () => {
         const { ids, active } = readLayouts()
         const info = layoutInfo(ids[active] ?? "us")
         label.label = info.code
         button.tooltipText = `Teclado: ${info.name}`
+        if (popover.visible) buildList()
     }
 
-    GLib.timeout_add(GLib.PRIORITY_DEFAULT, 2000, () => {
-        update()
-        return GLib.SOURCE_CONTINUE
-    })
+    listeners.add(update)
+    button.connect("destroy", () => { listeners.delete(update) })
+    if (!keyboard && !pending) void refreshKeyboard()
 
     update()
 

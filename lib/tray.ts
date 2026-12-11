@@ -12,6 +12,8 @@ import Gtk from "gi://Gtk?version=4.0"
 import Gdk from "gi://Gdk?version=4.0"
 import GdkPixbuf from "gi://GdkPixbuf?version=2.0"
 
+import { openProxy } from "./dbus"
+
 const WATCHER_BUS_NAME = "org.kde.StatusNotifierWatcher"
 const WATCHER_IFACE_NAME = "org.kde.StatusNotifierWatcher"
 const WATCHER_OBJECT_PATH = "/StatusNotifierWatcher"
@@ -147,34 +149,26 @@ export class TrayItem {
     id: string
     title = ""                         // "Steam" (Title o Id del ítem)
     appId = ""                         // Id del ítem: "steam"
+    ready = false
     layout: MenuNode | null = null     // menú tal cual lo manda la app
     gicon: Gio.Icon | null = null
     menu_model: Gio.Menu | null = null
     action_group: Gio.SimpleActionGroup | null = null
 
-    private _busName: string
+    readonly busName: string
     private _objectPath: string
     private _itemProxy: Gio.DBusProxy | null = null
     private _menuProxy: Gio.DBusProxy | null = null
 
     constructor(busName: string, objectPath: string) {
-        this._busName = busName
+        this.busName = busName
         this._objectPath = objectPath
         this.id = `${busName}${objectPath}`
-        this._connect()
     }
 
-    private _connect() {
+    async connectItem(onReady: () => boolean) {
         try {
-            this._itemProxy = Gio.DBusProxy.new_for_bus_sync(
-                Gio.BusType.SESSION,
-                Gio.DBusProxyFlags.NONE,
-                null,
-                this._busName,
-                this._objectPath,
-                ITEM_IFACE,
-                null,
-            )
+            this._itemProxy = await openProxy(Gio.BusType.SESSION, this.busName, this._objectPath, ITEM_IFACE)
         } catch (e) {
             logError(e as Error, `tray: could not connect to item ${this.id}`)
             return
@@ -184,18 +178,11 @@ export class TrayItem {
         this.appId = this._readProp("Id") || ""
         this.title = this._readProp("Title") || this.appId
 
+        if (!onReady()) return
         const menuPath = this._readProp("Menu")
         if (menuPath) {
             try {
-                this._menuProxy = Gio.DBusProxy.new_for_bus_sync(
-                    Gio.BusType.SESSION,
-                    Gio.DBusProxyFlags.NONE,
-                    null,
-                    this._busName,
-                    menuPath,
-                    MENU_IFACE,
-                    null,
-                )
+                this._menuProxy = await openProxy(Gio.BusType.SESSION, this.busName, menuPath, MENU_IFACE)
                 this.action_group = new Gio.SimpleActionGroup()
                 this.menu_model = new Gio.Menu()
                 this.refreshMenuAsync()
@@ -298,10 +285,6 @@ class Tray extends GObject.Object {
 
     constructor() {
         super()
-        // Deferred: owning the StatusNotifierWatcher name and fetching each
-        // tray item's synchronous DBusMenu layout can take a noticeable
-        // moment, which would otherwise block the UI from becoming
-        // interactive at startup.
         GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
             this._own()
             return GLib.SOURCE_REMOVE
@@ -309,14 +292,20 @@ class Tray extends GObject.Object {
     }
 
     get items(): TrayItem[] {
-        return Array.from(this._items.values())
+        return Array.from(this._items.values()).filter(item => item.ready)
     }
 
     private _register(busName: string, objectPath: string) {
         const id = `${busName}${objectPath}`
         if (this._items.has(id)) return
-        this._items.set(id, new TrayItem(busName, objectPath))
-        this.notify("items")
+        const item = new TrayItem(busName, objectPath)
+        this._items.set(id, item)
+        void item.connectItem(() => {
+            if (this._items.get(id) !== item) return false
+            item.ready = true
+            this.notify("items")
+            return true
+        })
         if (this._connection) {
             try {
                 this._connection.emit_signal(
@@ -404,8 +393,8 @@ class Tray extends GObject.Object {
                     (_c: any, _sender: string, _path: string, _iface: string, _signal: string, params: GLib.Variant) => {
                         const [name, , newOwner] = params.deep_unpack() as [string, string, string]
                         if (newOwner) return
-                        for (const [id] of this._items) {
-                            if (id.startsWith(name)) {
+                        for (const [id, item] of this._items) {
+                            if (item.busName === name) {
                                 this._items.delete(id)
                                 this.notify("items")
                             }

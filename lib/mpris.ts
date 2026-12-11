@@ -5,6 +5,7 @@
 import GObject from "gi://GObject"
 import GLib from "gi://GLib?version=2.0"
 import Gio from "gi://Gio?version=2.0"
+import { openProxy } from "./dbus"
 
 const PLAYER_OBJECT_PATH = "/org/mpris/MediaPlayer2"
 const PLAYER_IFACE = "org.mpris.MediaPlayer2.Player"
@@ -16,18 +17,6 @@ export const PlaybackStatus = { PLAYING: "Playing", PAUSED: "Paused", STOPPED: "
 // GET_INVALIDATED_PROPERTIES: Spotify a veces avisa que Metadata cambió sin
 // mandar el valor ("invalidated"), y sin este flag GDBusProxy la borra de la
 // caché y no la vuelve a pedir: el título quedaba vacío.
-function proxy(busName: string): any {
-    return Gio.DBusProxy.new_for_bus_sync(
-        Gio.BusType.SESSION,
-        Gio.DBusProxyFlags.GET_INVALIDATED_PROPERTIES,
-        null,
-        busName,
-        PLAYER_OBJECT_PATH,
-        PLAYER_IFACE,
-        null,
-    )
-}
-
 class Player extends GObject.Object {
     static {
         GObject.registerClass(
@@ -45,23 +34,23 @@ class Player extends GObject.Object {
     }
 
     busName: string
-    private _proxy: any
+    private _proxy: Gio.DBusProxy
     private _title = ""
     private _artist = ""
     private _artUrl = ""
     private _length = 0 // µs, 0 si el reproductor no lo dice
     private _pollId = 0
+    private _proxySignals: number[]
     private _playbackStatus: string = PlaybackStatus.STOPPED
 
-    constructor(busName: string) {
+    constructor(busName: string, proxy: Gio.DBusProxy) {
         super()
         this.busName = busName
-        this._proxy = proxy(busName)
-        this._proxy.connect("g-properties-changed", () => this._refresh())
-        // Si el reproductor reconecta (cambia el dueño del nombre en D-Bus),
-        // GDBusProxy recarga sus propiedades pero no avisa por
-        // g-properties-changed.
-        this._proxy.connect("notify::g-name-owner", () => this._refresh())
+        this._proxy = proxy
+        this._proxySignals = [
+            proxy.connect("g-properties-changed", () => this._refresh()),
+            proxy.connect("notify::g-name-owner", () => this._refresh()),
+        ]
         this._refresh()
         // Red de seguridad: si igual se pierde un aviso (Spotify recién
         // abierto quedaba sin título), se corrige leyendo todo cada POLL_MS.
@@ -75,10 +64,11 @@ class Player extends GObject.Object {
     destroy() {
         if (this._pollId) GLib.source_remove(this._pollId)
         this._pollId = 0
+        this._proxySignals.forEach(id => this._proxy.disconnect(id))
     }
 
     private _poll() {
-        Gio.DBus.session.call(
+        this._proxy.get_connection().call(
             this.busName,
             PLAYER_OBJECT_PATH,
             "org.freedesktop.DBus.Properties",
@@ -90,7 +80,7 @@ class Player extends GObject.Object {
             null,
             (_c: any, res: any) => {
                 try {
-                    const [props] = Gio.DBus.session.call_finish(res).recursiveUnpack() as [Record<string, any>]
+                    const [props] = this._proxy.get_connection().call_finish(res).recursiveUnpack() as [Record<string, any>]
                     this._apply(props.Metadata ?? {}, props.PlaybackStatus)
                 } catch {
                     // El reproductor se cerró o no respondió: lo saca Mpris.
@@ -123,7 +113,7 @@ class Player extends GObject.Object {
     // que pedirla. En µs; 0 si el reproductor no la da.
     position(): Promise<number> {
         return new Promise((resolve) => {
-            Gio.DBus.session.call(
+            this._proxy.get_connection().call(
                 this.busName,
                 PLAYER_OBJECT_PATH,
                 "org.freedesktop.DBus.Properties",
@@ -135,7 +125,7 @@ class Player extends GObject.Object {
                 null,
                 (_c: any, res: any) => {
                     try {
-                        const [variant] = Gio.DBus.session.call_finish(res).deep_unpack() as [GLib.Variant]
+                        const [variant] = this._proxy.get_connection().call_finish(res).deep_unpack() as [GLib.Variant]
                         const value = variant.deep_unpack()
                         resolve(Number(value) || 0)
                     } catch {
@@ -169,7 +159,8 @@ class Player extends GObject.Object {
     private _refresh() {
         const metadataVariant = this._proxy.get_cached_property("Metadata")
         const statusVariant = this._proxy.get_cached_property("PlaybackStatus")
-        this._apply(metadataVariant ? metadataVariant.recursiveUnpack() : {}, statusVariant?.deep_unpack())
+        const metadata = metadataVariant?.recursiveUnpack() as Record<string, unknown> | undefined
+        this._apply(metadata ?? {}, statusVariant?.deep_unpack() as string | undefined)
     }
 
     // Avisa solo lo que cambió (el sondeo corre cada pocos segundos).
@@ -220,25 +211,32 @@ class Mpris extends GObject.Object {
     }
 
     private _players = new Map<string, InstanceType<typeof Player>>()
-    private _nameSub = 0
+    private _pendingPlayers = new Map<string, object>()
 
     constructor() {
         super()
-        // Deferred so the session-bus ListNames sync call doesn't block the
-        // UI from becoming interactive at startup.
-        GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
-            this._connect()
-            return GLib.SOURCE_REMOVE
-        })
+        this._connect()
     }
 
     get players(): InstanceType<typeof Player>[] {
         return Array.from(this._players.values())
     }
 
-    private _addPlayer(name: string) {
-        if (this._players.has(name)) return
-        this._players.set(name, new Player(name))
+    private async _addPlayer(name: string) {
+        if (this._players.has(name) || this._pendingPlayers.has(name)) return
+        const request = {}
+        this._pendingPlayers.set(name, request)
+        try {
+            const proxy = await openProxy(Gio.BusType.SESSION, name, PLAYER_OBJECT_PATH, PLAYER_IFACE,
+                Gio.DBusProxyFlags.GET_INVALIDATED_PROPERTIES | Gio.DBusProxyFlags.DO_NOT_AUTO_START)
+            if (this._pendingPlayers.get(name) !== request || !proxy.get_name_owner()) return
+            this._players.set(name, new Player(name, proxy))
+            this.notify("players")
+        } catch (error) {
+            logError(error as Error, `mpris: could not connect to ${name}`)
+        } finally {
+            if (this._pendingPlayers.get(name) === request) this._pendingPlayers.delete(name)
+        }
     }
 
     private _connect() {
@@ -247,7 +245,8 @@ class Mpris extends GObject.Object {
             // local): GJS recolectaba ese proxy al rato y NameOwnerChanged
             // dejaba de llegar, así que un Spotify abierto después de AGS
             // no aparecía hasta reiniciar el shell.
-            this._nameSub = Gio.DBus.session.signal_subscribe(
+            const bus = Gio.DBus.session
+            bus.signal_subscribe(
                 "org.freedesktop.DBus",
                 "org.freedesktop.DBus",
                 "NameOwnerChanged",
@@ -258,31 +257,28 @@ class Mpris extends GObject.Object {
                     const [name, oldOwner, newOwner] = params.deep_unpack() as [string, string, string]
                     if (!name.startsWith(NAME_PREFIX)) return
                     const old = this._players.get(name)
+                    if (oldOwner) this._pendingPlayers.delete(name)
                     if (old && oldOwner) {
                         old.destroy()
                         this._players.delete(name)
+                        this.notify("players")
                     }
-                    if (newOwner) this._addPlayer(name)
-                    this.notify("players")
+                    if (newOwner) void this._addPlayer(name)
                 },
             )
 
-            const result = Gio.DBus.session.call_sync(
-                "org.freedesktop.DBus",
-                "/org/freedesktop/DBus",
-                "org.freedesktop.DBus",
-                "ListNames",
-                null,
-                null,
-                Gio.DBusCallFlags.NONE,
-                -1,
-                null,
-            )
-            const [names] = (result as any).deep_unpack() as [string[]]
-            for (const name of names) {
-                if (name.startsWith(NAME_PREFIX)) this._addPlayer(name)
-            }
-            this.notify("players")
+            bus.call("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                "org.freedesktop.DBus", "ListNames", null, null,
+                Gio.DBusCallFlags.NONE, 5000, null, (_bus, result) => {
+                    try {
+                        const [names] = bus.call_finish(result).deep_unpack() as [string[]]
+                        for (const name of names) {
+                            if (name.startsWith(NAME_PREFIX)) void this._addPlayer(name)
+                        }
+                    } catch (e) {
+                        logError(e as Error, "mpris: could not list player names")
+                    }
+                })
         } catch (e) {
             logError(e as Error, "mpris: could not connect to session bus")
         }

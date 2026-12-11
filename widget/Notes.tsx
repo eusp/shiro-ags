@@ -1,5 +1,6 @@
 import app from "ags/gtk4/app"
 import { Astal, Gtk, Gdk } from "ags/gtk4"
+import GLib from "gi://GLib"
 import Pango from "gi://Pango"
 import Hyprland from "../lib/hyprland"
 import { type NoteNode, getNotes, updateNotes } from "../lib/notesStore"
@@ -38,13 +39,6 @@ export default function Notes(gdkmonitor: Gdk.Monitor) {
     let width = stored.width
     let height = stored.height
     let showDone = stored.showDone
-
-    let dragStartLeft = marginLeft
-    let dragStartTop = marginTop
-    let dragStartWidth = width
-    let dragStartHeight = height
-    let dragStartCursorX = 0
-    let dragStartCursorY = 0
 
     // ─── Editor ──────────────────────────────────────────────────────────────
     // El árbol de notas es la fuente de verdad; editor.ts lo muestra en el
@@ -143,47 +137,56 @@ export default function Notes(gdkmonitor: Gdk.Monitor) {
 
     // ─── Mover y redimensionar ───────────────────────────────────────────────
 
-    // GestureDrag's own offsetX/offsetY are measured in the window's local
-    // surface coordinates, which shift as we move the window itself — feeding
-    // that back into the margin creates a feedback loop where the widget
-    // under/over-corrects and visibly lags the cursor. Hyprland's global
-    // cursor position is compositor-authoritative and immune to that.
-    const moveGesture = new Gtk.GestureDrag()
-    moveGesture.connect("drag-begin", () => {
-        dragStartLeft = marginLeft
-        dragStartTop = marginTop
-        const cursor = hyprland.get_cursor_position()
-        dragStartCursorX = cursor.x
-        dragStartCursorY = cursor.y
-    })
-    moveGesture.connect("drag-update", () => {
-        const cursor = hyprland.get_cursor_position()
-        marginLeft = Math.max(0, Math.round(dragStartLeft + (cursor.x - dragStartCursorX)))
-        marginTop = Math.max(0, Math.round(dragStartTop + (cursor.y - dragStartCursorY)))
+    // La superficie cambia de posición al moverla. Usa coordenadas del
+    // compositor y limita las consultas a una en curso durante el gesto.
+    function cursorDrag(start: () => [number, number], apply: (x: number, y: number) => void, save: () => void) {
+        const gesture = new Gtk.GestureDrag()
+        let cancelDrag = () => {}
+
+        gesture.connect("drag-begin", () => {
+            cancelDrag()
+            const [left, top] = start()
+            const origin = hyprland.get_cursor_position()
+            let active = true
+            let sampling = false
+            const sample = async () => {
+                const first = await origin
+                if (!active || !first) return
+                const cursor = await hyprland.get_cursor_position()
+                if (active && cursor) apply(left + cursor.x - first.x, top + cursor.y - first.y)
+            }
+            const timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 32, () => {
+                if (!sampling) {
+                    sampling = true
+                    void sample().finally(() => { sampling = false })
+                }
+                return GLib.SOURCE_CONTINUE
+            })
+            cancelDrag = () => {
+                active = false
+                GLib.source_remove(timer)
+                cancelDrag = () => {}
+            }
+        })
+        gesture.connect("drag-end", () => {
+            cancelDrag()
+            save()
+        })
+        return gesture
+    }
+
+    const moveGesture = cursorDrag(() => [marginLeft, marginTop], (x, y) => {
+        marginLeft = Math.max(0, Math.round(x))
+        marginTop = Math.max(0, Math.round(y))
         win.marginLeft = marginLeft
         win.marginTop = marginTop
-    })
-    moveGesture.connect("drag-end", () => {
-        updateNotes({ marginLeft, marginTop })
-    })
+    }, () => updateNotes({ marginLeft, marginTop }))
 
-    const resizeGesture = new Gtk.GestureDrag()
-    resizeGesture.connect("drag-begin", () => {
-        dragStartWidth = width
-        dragStartHeight = height
-        const cursor = hyprland.get_cursor_position()
-        dragStartCursorX = cursor.x
-        dragStartCursorY = cursor.y
-    })
-    resizeGesture.connect("drag-update", () => {
-        const cursor = hyprland.get_cursor_position()
-        width = Math.max(MIN_WIDTH, Math.round(dragStartWidth + (cursor.x - dragStartCursorX)))
-        height = Math.max(MIN_HEIGHT, Math.round(dragStartHeight + (cursor.y - dragStartCursorY)))
+    const resizeGesture = cursorDrag(() => [width, height], (x, y) => {
+        width = Math.max(MIN_WIDTH, Math.round(x))
+        height = Math.max(MIN_HEIGHT, Math.round(y))
         noteBox.set_size_request(width, height)
-    })
-    resizeGesture.connect("drag-end", () => {
-        updateNotes({ width, height })
-    })
+    }, () => updateNotes({ width, height }))
 
     const toggleDone = () => {
         showDone = !showDone

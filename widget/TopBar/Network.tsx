@@ -155,6 +155,7 @@ export default function NetworkIndicator() {
             submitBtn.sensitive = true
             if (res.ok) {
                 exitPasswordMode()
+                updateWifiList()
             } else if (res.needsPassword) {
                 enterPasswordMode()
             } else if (slot.editing) {
@@ -167,7 +168,10 @@ export default function NetworkIndicator() {
         displayBtn.connect("clicked", () => attemptConnect())
         submitBtn.connect("clicked", () => attemptConnect(passwordEntry.get_text()))
         passwordEntry.connect("activate", () => attemptConnect(passwordEntry.get_text()))
-        cancelBtn.connect("clicked", exitPasswordMode)
+        cancelBtn.connect("clicked", () => {
+            exitPasswordMode()
+            updateWifiList()
+        })
 
         return slot
     }
@@ -190,6 +194,8 @@ export default function NetworkIndicator() {
         wifiEmpty.label = !network.wifiEnabled ? "Wi-Fi apagado" : isRefreshing ? "Buscando…" : "No hay redes Wi-Fi cerca"
 
         wifiSlots.forEach((slot, i) => {
+            // Mantén el BSSID de la fila mientras se introduce la contraseña.
+            if (slot.editing || slot.busy) return
             const ap: AccessPoint | undefined = aps[i]
             if (!ap) {
                 slot.wrap.visible = false
@@ -198,9 +204,6 @@ export default function NetworkIndicator() {
             }
             slot.wrap.visible = true
             slot.bssid = ap.bssid
-            // No pisar una fila donde el usuario está escribiendo la
-            // contraseña o ya se disparó un intento de conexión.
-            if (slot.editing || slot.busy) return
             slot.nameLabel.label = ap.ssid
             slot.signalIcon.iconName = ap.iconName
             slot.lockIcon.visible = ap.security > 0
@@ -301,7 +304,7 @@ export default function NetworkIndicator() {
     network.connect("notify::primary", updateStatus)
     network.connect("notify::connectivity", updateStatus)
     network.connect("notify::wifi-enabled", () => { updateWifiSwitch(); updateWifiList() })
-    if (network.wifiDevice) network.wifiDevice.connect("notify::access-points", updateWifiList)
+    network.connect("notify::wifi", updateWifiList)
 
     updateStatus()
     updateWifiSwitch()
