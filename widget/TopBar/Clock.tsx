@@ -157,6 +157,7 @@ export default function Clock() {
     const notifSignals = [
         notifd.connect("notified", updateNotifications),
         notifd.connect("resolved", updateNotifications),
+        notifd.connect("history-cleared", updateNotifications),
     ]
     updateNotifications()
 
@@ -181,7 +182,7 @@ export default function Clock() {
                         <button
                             cssClasses={["popover-notifs-clear"]}
                             label="Limpiar todo"
-                            onClicked={() => notifd.get_notifications().forEach(n => n.dismiss())}
+                            onClicked={() => notifd.dismissAll()}
                         />
                     </box>
                     <scrolledwindow

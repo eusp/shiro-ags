@@ -102,6 +102,7 @@ class Notifd extends GObject.Object {
                 Signals: {
                     notified: { param_types: [GObject.TYPE_UINT] },
                     resolved: { param_types: [GObject.TYPE_UINT] },
+                    "history-cleared": {},
                 },
             },
             this,
@@ -139,6 +140,15 @@ class Notifd extends GObject.Object {
 
     get_notifications(): Notification[] {
         return Array.from(this._notifications.values()).reverse()
+    }
+
+    dismissAll() {
+        if (this._notifications.size === 0) return
+        for (const id of this._notifications.keys()) this._signalClosed(id, REASON_DISMISSED)
+        this._notifications.clear()
+        this._signaled.clear()
+        this._save()
+        this.emit("history-cleared")
     }
 
     get_notification(id: number): Notification | undefined {
