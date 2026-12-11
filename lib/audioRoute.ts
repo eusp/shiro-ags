@@ -12,6 +12,7 @@ let sending = false
 let available = false
 let busy = false
 let pendingStatus: Promise<void> | undefined
+let pendingHeal: Promise<void> | undefined
 let statusTimer = 0
 let unwatchAudio: (() => void) | undefined
 let healTimer = 0
@@ -51,11 +52,16 @@ export function watchAudioRoute(listener: () => void) {
             return GLib.SOURCE_CONTINUE
         })
         healTimer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 10, () => {
-            if (sending) void change(async () => {
-                if (!sending) return
-                const result = await run("heal")
-                if (result.startsWith("fixed")) print(`audio-route: ${result.trim()}`)
-            })
+            if (sending && !busy && !pendingHeal) {
+                pendingHeal = run("heal").then(result => {
+                    if (result.startsWith("fixed")) print(`audio-route: ${result.trim()}`)
+                }).catch(error => {
+                    logError(error as Error, "audio-route: heal")
+                }).finally(() => {
+                    pendingHeal = undefined
+                    check()
+                })
+            }
             return GLib.SOURCE_CONTINUE
         })
         void check()
@@ -77,6 +83,9 @@ async function change(action: () => Promise<unknown>) {
     busy = true
     notify()
     try {
+        // Mantén disponible la selección durante el sondeo, pero serializa
+        // los cambios de ruta para que heal no restaure una salida anterior.
+        await pendingHeal
         await pendingStatus
         await action()
     } catch (error) {

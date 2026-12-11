@@ -289,18 +289,19 @@ start_sender() {
 
 # Run periodically by AGS. Does nothing unless the user chose "send".
 cmd_heal() {
-  local ip default_sink fixed=""
+  local ip default_sink probe_status=0 fixed=""
   [ -f "$INTENT_FILE" ] || { echo "idle"; return 0; }
 
   # A stale PipeWire node can survive after the RTP listening socket closes.
-  if ! ssh -n "${SSH_OPTS[@]}" "emerson@$other_addr" \
-      "pw-cli ls Node </dev/null 2>/dev/null | grep -Fq '\"$RECV_NODE\"' && [ -n \"\$(ss -Hlun 'sport = :$RTP_PORT')\" ]" 2>/dev/null; then
-    # unreachable (asleep, off the network): try again on the next round
-    if ! ssh -n "${SSH_OPTS[@]}" "emerson@$other_addr" true 2>/dev/null; then
-      log_event "heal: $other unreachable over SSH"
-      echo "unreachable"
-      return 0
-    fi
+  ssh -n "${SSH_OPTS[@]}" "emerson@$other_addr" \
+    "pw-cli ls Node </dev/null 2>/dev/null | grep -Fq '\"$RECV_NODE\"' && [ -n \"\$(ss -Hlun 'sport = :$RTP_PORT')\" ]" \
+    2>/dev/null || probe_status=$?
+  if [ "$probe_status" -eq 255 ]; then
+    log_event "heal: $other unreachable over SSH"
+    echo "unreachable"
+    return 0
+  fi
+  if [ "$probe_status" -ne 0 ]; then
     log_event "heal: receiver node or UDP listener missing on $other (port $RTP_PORT)"
     ssh -n "${SSH_OPTS[@]}" "emerson@$other_addr" "bash $REMOTE_SCRIPT receive $me" >/dev/null 2>&1 \
       && fixed="${fixed}receiver " || log_event "heal error: could not restart receiver on $other"
