@@ -7,6 +7,7 @@
 import GObject from "gi://GObject"
 import GLib from "gi://GLib?version=2.0"
 import Gio from "gi://Gio?version=2.0"
+import { openProxy } from "./dbus"
 
 const BUS_NAME = "org.freedesktop.UPower"
 const OBJECT_PATH = "/org/freedesktop/UPower/devices/DisplayDevice"
@@ -79,12 +80,7 @@ class Battery extends GObject.Object {
 
     constructor() {
         super()
-        // Deferred so the UPower D-Bus setup doesn't block the UI from
-        // becoming interactive at startup.
-        GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
-            this._connect()
-            return GLib.SOURCE_REMOVE
-        })
+        void this._connect()
     }
 
     get percentage() {
@@ -107,16 +103,14 @@ class Battery extends GObject.Object {
         return this._warningLevel
     }
 
-    private _connect() {
+    private async _connect() {
         try {
-            this._proxy = Gio.DBusProxy.new_for_bus_sync(
+            this._proxy = await openProxy(
                 Gio.BusType.SYSTEM,
-                Gio.DBusProxyFlags.NONE,
-                null,
                 BUS_NAME,
                 OBJECT_PATH,
                 IFACE,
-                null,
+                Gio.DBusProxyFlags.NONE,
             )
             this._proxy.connect("g-properties-changed", () => this._refresh())
             this._refresh()
