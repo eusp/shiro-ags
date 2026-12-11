@@ -1,4 +1,5 @@
 import app from "ags/gtk4/app"
+import { createRoot } from "gnim"
 import { Astal, Gtk, Gdk } from "ags/gtk4"
 import GLib from "gi://GLib"
 import Gio from "gi://Gio"
@@ -107,7 +108,8 @@ app.start({
             log("INFO", "lifecycle", "apagado")
         })
         loadStartupTheme()
-        const bars = new Map<Gdk.Monitor, { top: Astal.Window; side: Astal.Window }>()
+        const bars = new Map<Gdk.Monitor, { top: Astal.Window; side: Astal.Window; dispose: () => void }>()
+        app.connect("shutdown", () => bars.forEach(windows => windows.dispose()))
         let nextWindowId = 0
         let primary: Gdk.Monitor | undefined
         let rightMenu: Astal.Window | undefined
@@ -123,6 +125,7 @@ app.start({
                 windows.top.destroy()
                 windows.side.set_child(null)
                 windows.side.destroy()
+                windows.dispose()
                 bars.delete(monitor)
             }
 
@@ -159,10 +162,11 @@ app.start({
             for (const monitor of monitors) {
                 if (bars.has(monitor)) continue
                 const id = ++nextWindowId
-                bars.set(monitor, {
+                bars.set(monitor, createRoot(dispose => ({
+                    dispose,
                     top: TopBar(monitor, `topbar-${id}`),
                     side: SideBar(monitor, `sidebar-${id}`),
-                })
+                })))
             }
 
             for (const [monitor, windows] of bars) {

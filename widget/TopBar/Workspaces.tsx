@@ -32,7 +32,6 @@ function setCount(n: number) {
 }
 
 export default function Workspaces({ monitor }: { monitor: Gdk.Monitor }) {
-    const connector = monitor.get_connector()
     const buttons: Gtk.Button[] = []
     const circles: Gtk.Box[] = []
     const previews: Gtk.Popover[] = []
@@ -182,7 +181,7 @@ export default function Workspaces({ monitor }: { monitor: Gdk.Monitor }) {
     }
 
     const update = () => {
-        const current = hypr.workspaceFor(connector).id
+        const current = hypr.workspaceFor(monitor.get_connector()).id
 
         // .active va en el círculo (ahí vive .ws-dot), no en el botón.
         circles.forEach((circle, index) => {
@@ -196,15 +195,17 @@ export default function Workspaces({ monitor }: { monitor: Gdk.Monitor }) {
     }
 
     const syncWorkspace = () => {
-        const current = hypr.workspaceFor(connector).id
+        const current = hypr.workspaceFor(monitor.get_connector()).id
         if (current > count && current <= 20) setCount(current)
         else update()
     }
     const workspaceSignals = ["monitors", "focused-workspace"]
         .map(prop => hypr.connect(`notify::${prop}`, syncWorkspace))
+    const connectorSignal = monitor.connect("notify::connector", syncWorkspace)
     countListeners.add(syncCount)
     onUnroot(list, () => {
         workspaceSignals.forEach(id => hypr.disconnect(id))
+        monitor.disconnect(connectorSignal)
         countListeners.delete(syncCount)
         while (buttons.length) removeLastDot()
     })

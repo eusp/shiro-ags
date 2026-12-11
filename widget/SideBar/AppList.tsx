@@ -44,7 +44,6 @@ function withDots(icon: Gtk.Widget, count: number): Gtk.Widget {
 }
 
 export default function AppList({ monitor }: { monitor: Gdk.Monitor }) {
-    const connector = monitor.get_connector()
     // Se estira por todo el hueco libre de la barra (las apps quedan arriba);
     // el visualizador solo ocupa lo que dibuja.
     const container = new Gtk.Box({
@@ -64,6 +63,7 @@ export default function AppList({ monitor }: { monitor: Gdk.Monitor }) {
                 container.remove(container.get_first_child()!)
             }
 
+            const connector = monitor.get_connector()
             const clients = hyprland.clients
             const focused = hyprland.focusedClient
             const currentSidebarPins = pins.getSidebar()
@@ -142,12 +142,14 @@ export default function AppList({ monitor }: { monitor: Gdk.Monitor }) {
         })
     }
 
+    const connectorSignal = monitor.connect("notify::connector", update)
     const hyprSignals = ["clients", "focused-client", "focused-workspace", "monitors"]
         .map(property => hyprland.connect(`notify::${property}`, update))
     const pinsSignal = pins.connect("sidebar-changed", update)
     const appsSignal = appMonitor.connect("changed", update)
     onUnroot(container, () => {
         if (idleId) GLib.source_remove(idleId)
+        monitor.disconnect(connectorSignal)
         hyprSignals.forEach(id => hyprland.disconnect(id))
         pins.disconnect(pinsSignal)
         appMonitor.disconnect(appsSignal)
