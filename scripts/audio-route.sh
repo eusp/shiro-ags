@@ -4,7 +4,7 @@
 #
 #   audio-route.sh local    -> output on this machine's own hardware
 #   audio-route.sh send     -> stream this machine's audio to the other machine
-#   audio-route.sh status   -> prints "local" or "send"
+#   audio-route.sh status   -> prints "local", "send" or "unsupported"
 #   audio-route.sh heal     -> while sending, restart whatever part died (AGS runs it)
 #
 # Run by the sender over SSH on the other machine:
@@ -64,7 +64,14 @@ me="$(hostname)"
 case "$me" in
   "$PC_HOST") other_addr="$LT_ADDR" ;;
   "$LT_HOST") other_addr="$PC_ADDR" ;;
-  *) echo "audio-route: unknown host '$me'" >&2; exit 1 ;;
+  *)
+    if [ "${1:-status}" = status ]; then
+      echo unsupported
+      exit 0
+    fi
+    echo "audio-route: unknown host '$me'" >&2
+    exit 1
+    ;;
 esac
 other="${other_addr%%.*}"
 

@@ -5,17 +5,17 @@ import GObject from "gi://GObject"
 import GLib from "gi://GLib?version=2.0"
 // @ts-ignore
 import Gio from "gi://Gio?version=2.0"
-import Mpris from "../../lib/mpris"
+import Wp from "../../lib/wp"
 import { createAnalyzer, HOP, SAMPLE_RATE, SEGMENT_COUNT } from "./spectrum"
 
-const mpris = Mpris.get_default()
+const wp = Wp.get_default()
 
 // ─── Encendido / apagado manual ──────────────────────────────────────────────
 // Se guarda como un archivo vacío: si existe, el visualizador está apagado y
 // sigue así tras reiniciar AGS. Apagado no corre parec ni se dibuja nada.
 const OFF_FILE = `${GLib.get_user_state_dir()}/shiro-ags/visualizer-off`
 let enabled = !GLib.file_test(OFF_FILE, GLib.FileTest.EXISTS)
-const listeners: Array<() => void> = []
+const listeners = new Set<() => void>()
 
 export const isVisualizerEnabled = () => enabled
 
@@ -34,7 +34,8 @@ export function setVisualizerEnabled(on: boolean) {
 }
 
 export function onVisualizerChanged(fn: () => void) {
-    listeners.push(fn)
+    listeners.add(fn)
+    return () => { listeners.delete(fn) }
 }
 
 // === DISEÑO ===
@@ -64,7 +65,7 @@ const OFF_HALF = 6
 const OFF_ALPHA = 0.35
 const OFF_HEIGHT = 20
 // Cada cuánto se revisa qué salida de audio está sonando.
-const WATCH_MS = 3000
+const WATCH_MS = 15000
 // ===============
 
 // Lienzo que mide solo lo que dibuja: mínimo 1 px (en la pantalla baja de la
@@ -168,15 +169,15 @@ export function MediaVisualizer() {
     syncTooltip()
 
     // ─── Captura ─────────────────────────────────────────────────────────────
-    // El vigilante mira cada WATCH_MS si hay que capturar y de qué salida:
-    // arranca parec, lo reinicia al cambiar de salida (HDMI, Bluetooth...) y
-    // lo vuelve a levantar si se cae.
+    // Los eventos de PipeWire actualizan la salida. El vigilante recupera
+    // la captura si parec termina o se pierde un evento de la suscripción.
     let subprocess: Gio.Subprocess | null = null
     let inputStream: Gio.DataInputStream | null = null
     let device: string | null = null
     // Sube en cada arranque/parada para ignorar lecturas de un parec viejo.
     let generation = 0
     let checking = false
+    let checkAgain = false
     let destroyed = false
 
     const pactl = (args: string[]) =>
@@ -268,37 +269,36 @@ export function MediaVisualizer() {
     }
 
     const check = async () => {
-        if (checking || destroyed) return
+        if (destroyed) return
         if (!enabled) {
             if (device) stop()
+            return
+        }
+        if (checking) {
+            checkAgain = true
             return
         }
         checking = true
         try {
             const sink = await soundingSink()
-            if (destroyed) return
+            if (destroyed || !enabled) return
             if (!sink) {
                 if (device) stop()
             } else if (sink !== device) start(sink)
         } finally {
             checking = false
+            if (checkAgain) {
+                checkAgain = false
+                void check()
+            }
         }
     }
 
-    // Play/pausa de un reproductor MPRIS se nota al momento; lo demás, en el
-    // vigilante.
-    const watched = new Set<object>()
-    const watchPlayers = () => {
-        for (const player of mpris.players) {
-            if (watched.has(player)) continue
-            watched.add(player)
-            player.connect("notify::playback-status", () => check())
-        }
-        check()
-    }
-    onVisualizerChanged(() => { syncTooltip(); canvas.queue_resize(); check() })
-    const playersId = mpris.connect("notify::players", watchPlayers)
-    watchPlayers()
+    const unwatchAudio = wp.watchAudioChanges(facilities => {
+        if (["sink-input", "sink", "server"].some(type => facilities.has(type))) void check()
+    })
+    const unwatchEnabled = onVisualizerChanged(() => { syncTooltip(); canvas.queue_resize(); void check() })
+    void check()
 
     const watchId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, WATCH_MS, () => {
         check()
@@ -308,7 +308,8 @@ export function MediaVisualizer() {
     container.connect("destroy", () => {
         destroyed = true
         GLib.source_remove(watchId)
-        mpris.disconnect(playersId)
+        unwatchAudio()
+        unwatchEnabled()
         stop()
     })
 

@@ -1,5 +1,4 @@
 import { Gtk } from "ags/gtk4"
-import GLib from "gi://GLib"
 import { execAsync } from "ags/process"
 import Wp from "../../lib/wp"
 import { MenuPopover } from "../Shared/MenuPopover"
@@ -49,7 +48,6 @@ export default function Microphone() {
     // Con el micrófono en uso el botón no se desactiva: GTK atenúa los botones
     // desactivados y el aviso en rojo casi no se veía.
     let live = false
-    let lastId = 0
     const update = () => {
         const has = getHasMic()
         const mic = getMic()
@@ -63,27 +61,29 @@ export default function Microphone() {
             adjustment.value = mic.volume
         }
 
-        const currentId = mic?.id ?? 0
-        if (currentId !== lastId) {
-            lastId = currentId
-            if (mic) {
-                mic.connect("notify::volume", update)
-                mic.connect("notify::mute", update)
-            }
-        }
     }
+
+    const mic = getMic()
+    const signalIds = [mic.connect("notify::volume", update), mic.connect("notify::mute", update)]
 
     // Micrófono en uso: se pinta de rojo y el tooltip dice qué app lo tiene.
     // Se ignoran las capturas de salidas (".monitor"), como la del visualizador.
     let checkingLive = false
+    let checkAgain = false
+    let destroyed = false
     const updateLive = async () => {
-        if (checkingLive) return
+        if (destroyed) return
+        if (checkingLive) {
+            checkAgain = true
+            return
+        }
         checkingLive = true
         try {
             const [outs, srcs] = await Promise.all([
                 execAsync(["pactl", "-f", "json", "list", "source-outputs"]),
                 execAsync(["pactl", "-f", "json", "list", "sources", "short"]),
             ])
+            if (destroyed) return
             const monitors = new Set(
                 JSON.parse(srcs).filter((x: any) => x.name.endsWith(".monitor")).map((x: any) => x.index),
             )
@@ -101,13 +101,20 @@ export default function Microphone() {
             // pactl no disponible un momento (PipeWire reiniciando)
         } finally {
             checkingLive = false
+            if (checkAgain) {
+                checkAgain = false
+                void updateLive()
+            }
         }
     }
 
-    GLib.timeout_add(GLib.PRIORITY_DEFAULT, 2000, () => {
-        update()
-        updateLive()
-        return GLib.SOURCE_CONTINUE
+    const unwatch = wp.watchAudioChanges(facilities => {
+        if (["source-output", "source", "server"].some(type => facilities.has(type))) void updateLive()
+    })
+    menubutton.connect("destroy", () => {
+        destroyed = true
+        unwatch()
+        signalIds.forEach(id => mic.disconnect(id))
     })
     updateLive()
 

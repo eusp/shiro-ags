@@ -14,8 +14,8 @@
 export const SAMPLE_RATE = 44100
 export const SEGMENT_COUNT = 60
 const WINDOW = 4096
-// Muestras nuevas por cuadro: ~40 cuadros por segundo.
-export const HOP = 1102
+// Muestras nuevas por cuadro: ~30 cuadros por segundo.
+export const HOP = 1470
 
 // Anclado en la música en general, no en una voz (cada voz cae distinto:
 // grave o aguda, con aire o con distorsión): la energía de casi cualquier

@@ -119,6 +119,7 @@ export default function Volume() {
         remote.text.label = audioRoute.sending ? "Volver a este equipo" : "Enviar al otro equipo"
         remote.button.tooltipText = audioRoute.sending ? "Enviando audio al otro equipo" : null
         remote.setActive(audioRoute.sending)
+        remote.button.visible = audioRoute.available
         remote.button.sensitive = !audioRoute.busy
         outputsBox.sensitive = !audioRoute.busy
         if (popover.visible && !audioRoute.busy) void loadOutputs()

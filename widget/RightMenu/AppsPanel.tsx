@@ -1,5 +1,5 @@
 import { Gtk, Gdk } from "ags/gtk4"
-import { execAsync } from "ags/process"
+import { launchApp } from "../../lib/launchApp"
 import Hyprland from "../../lib/hyprland"
 import Apps from "../../lib/apps"
 import { AppContextMenu, attachAppMenu } from "../Shared/AppContextMenu"
@@ -25,18 +25,6 @@ export const appsExpanded = {
     get: () => appsExpandedValue,
     set: (v: boolean) => { appsExpandedValue = v; appsExpandedSubs.forEach(fn => fn(v)) },
     subscribe: (fn: (v: boolean) => void) => { appsExpandedSubs.push(fn) },
-}
-
-function launchDetached(command: string) {
-    const { Gio } = imports.gi;
-    try {
-        new Gio.Subprocess({
-            argv: [command],
-        }).init(null);
-    } catch (e) {
-        // @ts-ignore
-        if (typeof print !== 'undefined') print(e);
-    }
 }
 
 function tryGetAppInfo(id: string) {
@@ -68,7 +56,7 @@ function createContextMenu(widget: Gtk.Widget, appInfo: any) {
         icon: appInfo.get_icon ? appInfo.get_icon() : null,
         appId,
         desktopApp: desktopAppInfo,
-        onNewWindow: cmd ? () => launchDetached(cmd) : undefined,
+        onNewWindow: desktopAppInfo || cmd ? () => launchApp(desktopAppInfo, cmd) : undefined,
         clients,
     }, Gtk.PositionType.LEFT)
 }
@@ -83,15 +71,6 @@ export default function AppsPanel() {
     const getDisplayName = (appInfo: any) => (appInfo.get_display_name && appInfo.get_display_name())
         || (appInfo.get_name && appInfo.get_name())
         || "App"
-
-    const launchApp = (appInfo: any) => {
-        try {
-            appInfo.launch([], null)
-        } catch {
-            const cmd = appInfo.get_executable ? appInfo.get_executable() : null
-            if (cmd) execAsync(cmd).catch(() => { })
-        }
-    }
 
     // ── Helper: crea un FlowBox con configuración idéntica ──────────────────
     const createAppFlow = (extraClasses: string[] = []) => new Gtk.FlowBox({
@@ -137,7 +116,7 @@ export default function AppsPanel() {
         box.append(name)
         btn.set_child(box)
 
-        btn.connect("clicked", () => launchApp(appInfo))
+        btn.connect("clicked", () => launchApp(tryGetAppInfo(appInfo.get_id()), appInfo.get_executable()))
 
         // Menú contextual: se rearma en cada apertura
         attachAppMenu(btn, () => createContextMenu(btn, appInfo))

@@ -6,23 +6,28 @@ import GLib from "gi://GLib?version=2.0"
 // el UPS CDP); en la laptop upsc no existe o falla y el widget queda oculto.
 const UPS = "cdp@localhost"
 const POLL_S = 5
+const RETRY_S = 60
 
 // Mismos colores fijos que la batería (styles/topbar/_ups.scss)
 export default function UpsIndicator() {
     const box = new Gtk.Box({ spacing: 4, cssClasses: ["ups"], visible: false })
+    if (!GLib.find_program_in_path("upsc")) return box
+
     const icon = new Gtk.Image({ iconName: "uninterruptible-power-supply-symbolic" })
     const label = new Gtk.Label()
     box.append(icon)
     box.append(label)
 
+    let destroyed = false
     const update = async () => {
         let out = ""
         try {
             out = await execAsync(["upsc", UPS])
         } catch {
-            box.visible = false
-            return
+            if (!destroyed) box.visible = false
+            return RETRY_S
         }
+        if (destroyed) return RETRY_S
         const v: Record<string, string> = {}
         for (const line of out.split("\n")) {
             const i = line.indexOf(": ")
@@ -51,13 +56,24 @@ export default function UpsIndicator() {
             `Carga: ${v["ups.load"] ?? "?"}%`,
             `Entrada: ${v["input.voltage"] ?? "?"} V`,
         ].join("\n")
+        return POLL_S
     }
 
-    update()
-    GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, POLL_S, () => {
-        update()
-        return GLib.SOURCE_CONTINUE
+    let timer = 0
+    const poll = async () => {
+        const seconds = await update()
+        if (destroyed) return
+        timer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, seconds, () => {
+            timer = 0
+            void poll()
+            return GLib.SOURCE_REMOVE
+        })
+    }
+    box.connect("destroy", () => {
+        destroyed = true
+        if (timer) GLib.source_remove(timer)
     })
+    void poll()
 
     return box
 }

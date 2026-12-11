@@ -2,6 +2,7 @@ import { Gtk } from "ags/gtk4"
 import GLib from "gi://GLib"
 import Gio from "gi://Gio"
 import { execAsync } from "ags/process"
+import Wp from "../../lib/wp"
 import Bluetooth, { btLog } from "../../lib/bluetooth"
 import { MenuPopover } from "../Shared/MenuPopover"
 import { stateFile } from "../../lib/localState"
@@ -14,40 +15,57 @@ interface SavedDevice {
     icon: string
 }
 
-const loadDevices = (): SavedDevice[] => {
+const devicesFile = Gio.File.new_for_path(DEVICES_FILE)
+const readDevices = (): SavedDevice[] => {
     try {
-        const file = Gio.File.new_for_path(DEVICES_FILE)
-        const [, contents] = file.load_contents(null)
-        return JSON.parse(new TextDecoder().decode(contents))
+        const [, contents] = devicesFile.load_contents(null)
+        const data = JSON.parse(new TextDecoder().decode(contents))
+        return Array.isArray(data) ? data.filter(device =>
+            typeof device?.address === "string" && typeof device.name === "string" && typeof device.icon === "string") : []
     } catch {
         return []
     }
 }
 
-const writeDevices = (devices: SavedDevice[]) => {
-    try {
-        const file = Gio.File.new_for_path(DEVICES_FILE)
-        file.replace_contents(
-            new TextEncoder().encode(JSON.stringify(devices, null, 2)),
-            null, false,
-            Gio.FileCreateFlags.REPLACE_DESTINATION,
-            null
-        )
-    } catch (e) {
-        print(`error guardando dispositivos: ${e}`)
-    }
+let savedDevices = readDevices()
+let pendingSave: SavedDevice[] | null = null
+let saving = false
+const loadDevices = () => savedDevices
+
+const flushDevices = () => {
+    if (saving || pendingSave === null) return
+    const contents = new TextEncoder().encode(JSON.stringify(pendingSave, null, 2))
+    pendingSave = null
+    saving = true
+    devicesFile.replace_contents_async(contents, null, false, Gio.FileCreateFlags.REPLACE_DESTINATION,
+        null, (_file, result) => {
+            try {
+                devicesFile.replace_contents_finish(result)
+            } catch (error) {
+                logError(error as Error, "bluetooth: no se pudo guardar el historial")
+            } finally {
+                saving = false
+                flushDevices()
+            }
+        })
 }
 
-// Guarda al frente (más reciente primero) para que "Anteriores" quede
-// ordenado por uso.
-const saveDevice = (dev: SavedDevice) => {
-    const devices = loadDevices().filter(d => d.address !== dev.address)
-    devices.unshift(dev)
-    writeDevices(devices)
+const writeDevices = (devices: SavedDevice[]) => {
+    savedDevices = devices
+    pendingSave = devices
+    flushDevices()
+}
+
+// Guarda al frente (más reciente primero) para que "Anteriores" quede ordenado por uso.
+const saveDevice = (device: SavedDevice) => {
+    const first = savedDevices[0]
+    if (first?.address === device.address && first.name === device.name && first.icon === device.icon) return
+    writeDevices([device, ...savedDevices.filter(saved => saved.address !== device.address)])
 }
 
 const forgetDevice = (address: string) => {
-    writeDevices(loadDevices().filter(d => d.address !== address))
+    const remaining = savedDevices.filter(device => device.address !== address)
+    if (remaining.length !== savedDevices.length) writeDevices(remaining)
 }
 
 let widgetCount = 0
@@ -152,7 +170,6 @@ export default function BluetoothIndicator() {
     // cambiar con varias apps sonando), así que el micrófono se activa aquí.
     // La fila está siempre (solo se desactiva) para que el popover no cambie
     // de alto: Hyprland lo descarta si crece después de abierto.
-    const modeLabel = new Gtk.Label({ label: "Micrófono", xalign: 0, tooltipText: "Activa el micrófono de los auriculares (el sonido pasa a mono, de baja calidad)" })
     const modeSwitch = new Gtk.Switch({
         valign: Gtk.Align.CENTER,
         halign: Gtk.Align.END,
@@ -160,19 +177,19 @@ export default function BluetoothIndicator() {
         cssClasses: ["compact-switch"],
         sensitive: false,
     })
-    void modeLabel
     micBtn.connect("clicked", () => modeSwitch.set_active(!modeSwitch.active))
 
     type BtCard = { name: string; active: string; a2dp: string | null; headset: string | null }
     let card: BtCard | null = null
     let syncingMode = false
 
-    const readCard = async (): Promise<BtCard | null> => {
+    const readCard = async (addresses: string[]): Promise<BtCard | null> => {
         let out = ""
         try { out = await execAsync(["pactl", "list", "cards"]) } catch { return null }
+        const cardNames = new Set(addresses.map(address => `bluez_card.${address.replace(/:/g, "_").toUpperCase()}`))
         for (const block of out.split(/^Card #/m)) {
             const name = block.match(/^\s*Name: (bluez_card\.\S+)/m)?.[1]
-            if (!name) continue
+            if (!name || !cardNames.has(name)) continue
             const active = block.match(/^\s*Active Profile: (\S+)/m)?.[1] ?? ""
             // El de mayor prioridad de cada tipo (AAC > SBC-XQ > SBC; mSBC > CVSD)
             const best = (prefix: string) => {
@@ -187,8 +204,29 @@ export default function BluetoothIndicator() {
         return null
     }
 
+    const connectedAddresses = () => bt.isPowered
+        ? bt.devices.filter(device => device.connected).map(device => device.address).sort()
+        : []
+    let readingCard = false
+    let readAgain = false
+    let destroyed = false
     const syncMode = async () => {
-        card = await readCard()
+        if (destroyed) return
+        if (readingCard) {
+            readAgain = true
+            return
+        }
+        readingCard = true
+        const addresses = connectedAddresses()
+        const nextCard = addresses.length ? await readCard(addresses) : null
+        readingCard = false
+        if (destroyed) return
+        if (readAgain || connectedAddresses().join() !== addresses.join()) {
+            readAgain = false
+            void syncMode()
+            return
+        }
+        card = nextCard
         const hfp = !!card?.active.startsWith("headset")
         hfpLabel.visible = hfp
         if (hfp) iconBox.add_css_class("bt-hfp")
@@ -214,10 +252,8 @@ export default function BluetoothIndicator() {
             .finally(() => syncMode())
     })
 
-    syncMode()
-    GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 3, () => {
-        syncMode()
-        return GLib.SOURCE_CONTINUE
+    const unwatchAudio = Wp.get_default().watchAudioChanges(facilities => {
+        if (facilities.has("card") || facilities.has("server")) void syncMode()
     })
 
     // Aviso breve de error (falla al conectar/emparejar), se oculta solo.
@@ -602,16 +638,24 @@ export default function BluetoothIndicator() {
 
     let lastPowered: boolean | null = null
     let lastConnected: string | null = null
+    let lastAddresses = ""
     const update = () => {
         const connected = (bt.devices || []).find((d: any) => d.connected)
         if (bt.isPowered !== lastPowered) {
             log(`estado: Bluetooth ${bt.isPowered ? "encendido" : "apagado"}`)
             lastPowered = bt.isPowered
         }
-        const connectedDesc = connected ? `${connected.name} (${connected.address})` : null
+        const connectedDesc = bt.isPowered && connected ? `${connected.name} (${connected.address})` : null
         if (connectedDesc !== lastConnected) {
             log(`estado: conectado → ${connectedDesc ?? "ninguno"}`)
             lastConnected = connectedDesc
+        }
+        const addresses = connectedAddresses().join()
+        if (addresses !== lastAddresses) {
+            lastAddresses = addresses
+            card = null
+            micBtn.visible = false
+            void syncMode()
         }
         const iconName = connected
             ? (connected.icon || "bluetooth-symbolic")
@@ -652,8 +696,13 @@ export default function BluetoothIndicator() {
         devicesEmpty.label = !bt.isPowered ? "Bluetooth apagado" : isScanning ? "Buscando…" : "Pulsa la lupa para buscar"
     }
 
-    bt.connect("notify::is-powered", update)
-    bt.connect("notify::devices", update)
+    const btSignals = ["is-powered", "devices"].map(property => bt.connect(`notify::${property}`, update))
+    menubutton.connect("destroy", () => {
+        destroyed = true
+        unwatchAudio()
+        btSignals.forEach(id => bt.disconnect(id))
+        stopScan()
+    })
 
     update()
     popover.add_css_class("topbar-menu")  // mismo ancho que los demás menús de la barra

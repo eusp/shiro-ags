@@ -1,6 +1,8 @@
 import { Gtk } from "ags/gtk4"
 import Hyprland, { Client } from "../../lib/hyprland"
+import GLib from "gi://GLib"
 import Gio from "gi://Gio"
+import { launchApp } from "../../lib/launchApp"
 import GioUnix from "gi://GioUnix"
 import { AppContextMenu, attachAppMenu, toggleAppWindows } from "../Shared/AppContextMenu"
 import pins from "../../lib/pins"
@@ -14,16 +16,6 @@ const DEFAULT_APPS = [
     { icon: "firefox", command: "firefox", tooltip: "Firefox", matches: "firefox", id: "firefox.desktop" },
 ]
 
-function launchDetached(command: string) {
-    const { Gio } = imports.gi;
-    try {
-        new Gio.Subprocess({ argv: [command] }).init(null);
-    } catch (e) {
-        // @ts-ignore
-        if (typeof print !== 'undefined') print(e);
-    }
-}
-
 function createContextMenu(widget: Gtk.Widget, client?: Client, appInfo?: any) {
     const match = appInfo?.matches || client?.class?.toLowerCase() || ""
     const { desktopApp, astalId } = findAppMatch(match)
@@ -35,7 +27,7 @@ function createContextMenu(widget: Gtk.Widget, client?: Client, appInfo?: any) {
         icon: desktopApp?.get_icon() || appInfo?.icon || resolveAppIcon(client?.class || ""),
         appId: desktopApp?.get_id() || astalId || appInfo?.id || "",
         desktopApp,
-        onNewWindow: appInfo ? () => launchDetached(appInfo.command) : undefined,
+        onNewWindow: appInfo ? () => launchApp(GioUnix.DesktopAppInfo.new(appInfo.id), appInfo.command) : undefined,
         clients,
     }, Gtk.PositionType.RIGHT)
 }
@@ -60,9 +52,12 @@ export default function AppList() {
         spacing: 8
     })
 
+    let idleId = 0
+    const monitor = Gio.AppInfoMonitor.get()
     const update = () => {
-        const { GLib } = imports.gi;
-        GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+        if (idleId) return
+        idleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+            idleId = 0
             while (container.get_first_child()) {
                 container.remove(container.get_first_child()!)
             }
@@ -74,9 +69,7 @@ export default function AppList() {
 
             currentSidebarPins.forEach(id => {
                 if (!allPinned.some(a => a.id === id)) {
-                    // @ts-ignore
-                    const DesktopAppInfo = (imports.gi.GioUnix ? imports.gi.GioUnix.DesktopAppInfo : Gio.DesktopAppInfo)
-                    const di = DesktopAppInfo.new(id)
+                    const di = GioUnix.DesktopAppInfo.new(id)
                     if (di) {
                         allPinned.push({
                             icon: di.get_icon()?.to_string() || "system-run-symbolic",
@@ -109,7 +102,7 @@ export default function AppList() {
                 // Con varias ventanas elige la correcta (ver toggleAppWindows)
                 btn.connect("clicked", () => {
                     const wins = hyprland.clients.filter(c => (c.class?.toLowerCase() || "").includes(app.matches))
-                    if (wins.length === 0) launchDetached(app.command)
+                    if (wins.length === 0) launchApp(GioUnix.DesktopAppInfo.new(app.id), app.command)
                     else toggleAppWindows(wins)
                 })
 
@@ -122,7 +115,7 @@ export default function AppList() {
                 if (isDefault) return
 
                 const isMinimized = client.workspace && (client.workspace.name || "").includes("minimized")
-                const inCurrentWS = focused && focused.workspace && client.workspace.id === focused.workspace.id
+                const inCurrentWS = client.workspace.id === hyprland.focusedWorkspace.id
 
                 if (!isMinimized && !inCurrentWS) return
 
@@ -132,7 +125,10 @@ export default function AppList() {
                 btn.add_css_class("shortcut-btn")
                 if (isActive) btn.add_css_class("active")
 
-                btn.set_child(new Gtk.Image({ iconName: resolveAppIcon(client.class || "") }))
+                const iconName = resolveAppIcon(client.class)
+                btn.set_child(iconName.startsWith("/")
+                    ? new Gtk.Image({ file: iconName, pixelSize: 24 })
+                    : new Gtk.Image({ iconName }))
 
                 btn.connect("clicked", () => toggleAppWindows([client]))
 
@@ -144,9 +140,16 @@ export default function AppList() {
         })
     }
 
-    hyprland.connect("notify::clients", update)
-    hyprland.connect("notify::focused-client", update)
-    pins.connect("sidebar-changed", update)
+    const hyprSignals = ["clients", "focused-client", "focused-workspace"]
+        .map(property => hyprland.connect(`notify::${property}`, update))
+    const pinsSignal = pins.connect("sidebar-changed", update)
+    const appsSignal = monitor.connect("changed", update)
+    container.connect("destroy", () => {
+        if (idleId) GLib.source_remove(idleId)
+        hyprSignals.forEach(id => hyprland.disconnect(id))
+        pins.disconnect(pinsSignal)
+        monitor.disconnect(appsSignal)
+    })
     update()
 
     return container

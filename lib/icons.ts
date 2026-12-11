@@ -6,10 +6,21 @@ import Gio from "gi://Gio?version=2.0"
 import GioUnix from "gi://GioUnix"
 import Apps from "./apps"
 
-const apps = new Apps()
+type AppMatch = { desktopApp: GioUnix.DesktopAppInfo | null; astalId?: string }
+let apps: Apps | null = null
+let allApps: Gio.AppInfo[] | null = null
+const matches = new Map<string, AppMatch>()
+const monitor = Gio.AppInfoMonitor.get()
+monitor.connect("changed", () => {
+    apps = null
+    allApps = null
+    matches.clear()
+})
 
-export function findAppMatch(match: string): { desktopApp: GioUnix.DesktopAppInfo | null, astalId?: string } {
+export function findAppMatch(match: string): AppMatch {
     if (!match) return { desktopApp: null }
+    const cached = matches.get(match)
+    if (cached) return cached
 
     const tryGetAppInfo = (id: string) => {
         if (!id) return null
@@ -20,7 +31,7 @@ export function findAppMatch(match: string): { desktopApp: GioUnix.DesktopAppInf
             DesktopAppInfo.new("org.gnome." + (id === "nautilus" ? "Nautilus" : id))
     }
 
-    const astalApp = apps.list.find(a => {
+    const astalApp = (apps ??= new Apps()).list.find(a => {
         const id = (a.id || "").toLowerCase()
         const wm = (a.wm_class || "").toLowerCase()
         const name = (a.name || "").toLowerCase()
@@ -36,7 +47,7 @@ export function findAppMatch(match: string): { desktopApp: GioUnix.DesktopAppInf
     if (!desktopApp) desktopApp = tryGetAppInfo(match)
 
     if (!desktopApp) {
-        const allApps = Gio.AppInfo.get_all()
+        allApps ??= Gio.AppInfo.get_all()
         desktopApp = allApps.find(a =>
             (a.get_id() || "").toLowerCase().includes(match) ||
             (a.get_name() || "").toLowerCase().includes(match) ||
@@ -44,7 +55,9 @@ export function findAppMatch(match: string): { desktopApp: GioUnix.DesktopAppInf
         ) as GioUnix.DesktopAppInfo
     }
 
-    return { desktopApp, astalId: astalApp?.id }
+    const result = { desktopApp: desktopApp ?? null, astalId: astalApp?.id }
+    matches.set(match, result)
+    return result
 }
 
 export function resolveAppIcon(wmClass: string): string {

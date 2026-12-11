@@ -1,4 +1,5 @@
-import { Gtk, Gdk } from "ags/gtk4"
+import { Gtk } from "ags/gtk4"
+import GObject from "gi://GObject"
 import { execAsync } from "ags/process"
 import Wp from "../../lib/wp"
 
@@ -25,7 +26,7 @@ export default function SoundControl() {
     })
 
     slider.set_range(0, 1)
-    slider.connect("value-changed", () => {
+    const changeId = slider.connect("value-changed", () => {
         const val = slider.get_value()
         if (val > 0 && speaker.mute) {
             speaker.mute = false
@@ -35,7 +36,9 @@ export default function SoundControl() {
 
     const update = () => {
         icon.icon_name = speaker.mute ? "audio-volume-muted-symbolic" : (speaker.volumeIcon || "audio-volume-high-symbolic")
+        GObject.signal_handler_block(slider, changeId)
         slider.set_value(speaker.mute ? 0 : speaker.volume)
+        GObject.signal_handler_unblock(slider, changeId)
     }
 
     speaker.connect("notify::volume", update)

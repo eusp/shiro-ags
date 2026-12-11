@@ -1,4 +1,5 @@
-import { Gtk, Gdk } from "ags/gtk4"
+import { Gtk } from "ags/gtk4"
+import GObject from "gi://GObject"
 import { execAsync } from "ags/process"
 import Wp from "../../lib/wp"
 
@@ -25,7 +26,7 @@ export default function MicrophoneControl() {
     })
 
     slider.set_range(0, 1)
-    slider.connect("value-changed", () => {
+    const changeId = slider.connect("value-changed", () => {
         const val = slider.get_value()
         if (val > 0 && mic.mute) {
             mic.mute = false
@@ -35,7 +36,9 @@ export default function MicrophoneControl() {
 
     const update = () => {
         icon.icon_name = mic.mute ? "microphone-sensitivity-muted-symbolic" : "microphone-sensitivity-high-symbolic"
+        GObject.signal_handler_block(slider, changeId)
         slider.set_value(mic.mute ? 0 : mic.volume)
+        GObject.signal_handler_unblock(slider, changeId)
     }
 
     mic.connect("notify::volume", update)

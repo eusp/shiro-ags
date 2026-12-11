@@ -1,5 +1,6 @@
 import GLib from "gi://GLib?version=2.0"
 import { execAsync } from "ags/process"
+import Wp from "./wp"
 
 export const remoteSink = "send_to_other"
 
@@ -8,9 +9,11 @@ const run = (command: "status" | "heal" | "send" | "local") => execAsync(["bash"
 
 const listeners = new Set<() => void>()
 let sending = false
+let available = false
 let busy = false
 let pendingStatus: Promise<void> | undefined
 let statusTimer = 0
+let unwatchAudio: (() => void) | undefined
 let healTimer = 0
 
 function notify() {
@@ -24,9 +27,12 @@ function check() {
 
 async function refresh() {
     try {
-        const next = (await run("status")).trim() === "send"
-        if (sending !== next) {
+        const status = (await run("status")).trim()
+        const next = status === "send"
+        const supported = status === "local" || next
+        if (sending !== next || available !== supported) {
             sending = next
+            available = supported
             if (!busy) notify()
         }
     } catch (error) {
@@ -36,7 +42,11 @@ async function refresh() {
 
 export function watchAudioRoute(listener: () => void) {
     if (listeners.size === 0) {
-        statusTimer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 2, () => {
+        unwatchAudio = Wp.get_default().watchAudioChanges(facilities => {
+            if (facilities.has("server")) check()
+        })
+        // Respaldo para cambios del archivo de intención desde fuera del shell.
+        statusTimer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 30, () => {
             void check()
             return GLib.SOURCE_CONTINUE
         })
@@ -55,6 +65,7 @@ export function watchAudioRoute(listener: () => void) {
     return () => {
         listeners.delete(listener)
         if (listeners.size === 0) {
+            unwatchAudio?.()
             GLib.source_remove(statusTimer)
             GLib.source_remove(healTimer)
         }
@@ -79,8 +90,10 @@ async function change(action: () => Promise<unknown>) {
 
 export const audioRoute = {
     get sending() { return sending },
+    get available() { return available },
     get busy() { return busy },
     toggle: () => {
+        if (!available) return
         const command = sending ? "local" : "send"
         return change(() => run(command))
     },

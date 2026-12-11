@@ -8,23 +8,15 @@ import GObject from "gi://GObject"
 import GLib from "gi://GLib?version=2.0"
 import Gio from "gi://Gio?version=2.0"
 
-function runSync(argv: string[]): string {
-    try {
-        const proc = Gio.Subprocess.new(argv, Gio.SubprocessFlags.STDOUT_PIPE)
-        const [, stdout] = proc.communicate_utf8(null, null)
-        return stdout || ""
-    } catch (e) {
-        logError(e as Error, `wp: command failed: ${argv.join(" ")}`)
-        return ""
-    }
-}
+Gio._promisify(Gio.Subprocess.prototype, "communicate_utf8_async", "communicate_utf8_finish")
 
-function runAsync(argv: string[]) {
-    try {
-        Gio.Subprocess.new(argv, Gio.SubprocessFlags.NONE)
-    } catch (e) {
-        logError(e as Error, `wp: command failed: ${argv.join(" ")}`)
-    }
+async function run(argv: string[]): Promise<string> {
+    const proc = Gio.Subprocess.new(argv, Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE)
+    const [stdout, stderr] = await proc.communicate_utf8_async(null, null)
+    // WirePlumber can report a missing default endpoint even with exit status 0.
+    if (argv[1] === "get-volume" && stderr?.includes("'-1' is not a valid ID")) return ""
+    if (!proc.get_successful()) throw new Error(stderr?.trim() || `${argv.join(" ")} failed`)
+    return stdout ?? ""
 }
 
 function volumeIconFor(volume: number, muted: boolean): string {
@@ -55,17 +47,16 @@ class Endpoint extends GObject.Object {
     private _kind: "sink" | "source"
     private _volume = 0
     private _mute = false
+    private _writes = new Map<string, string>()
+    private _writing = false
+    private _revision = 0
+    private _refreshTimer = 0
+    private _refreshing = false
+    private _refreshPending = false
 
     constructor(kind: "sink" | "source") {
         super()
         this._kind = kind
-        // Deferred: `refresh()` shells out to `wpctl` synchronously, which
-        // would otherwise block the UI from becoming interactive at
-        // startup. Defaults above (id/volume/mute) hold until this runs.
-        GLib.idle_add(GLib.PRIORITY_DEFAULT, () => {
-            this.refresh()
-            return GLib.SOURCE_REMOVE
-        })
     }
 
     get volume() {
@@ -81,7 +72,7 @@ class Endpoint extends GObject.Object {
     }
 
     set mute(v: boolean) {
-        runAsync(["wpctl", "set-mute", this._target(), v ? "1" : "0"])
+        this._write("set-mute", v ? "1" : "0")
         this._mute = v
         this.notify("mute")
     }
@@ -92,26 +83,68 @@ class Endpoint extends GObject.Object {
 
     set_volume(v: number) {
         const clamped = Math.max(0, Math.min(1, v))
-        runAsync(["wpctl", "set-volume", this._target(), clamped.toFixed(2)])
+        this._write("set-volume", clamped.toFixed(2))
         this._volume = clamped
         this.notify("volume")
     }
 
-    refresh() {
-        const out = runSync(["wpctl", "get-volume", this._target()])
-        const match = out.match(VOLUME_RE)
-        const newId = match ? 1 : 0
-        const newVolume = match ? parseFloat(match[1]) : 0
-        const newMute = out.includes("[MUTED]")
+    private _write(command: string, value: string) {
+        this._revision++
+        this._writes.set(command, value)
+        if (!this._writing) void this._flushWrites()
+    }
 
-        const changed = newId !== this.id || newVolume !== this._volume || newMute !== this._mute
-        this.id = newId
-        this._volume = newVolume
-        this._mute = newMute
+    private async _flushWrites() {
+        this._writing = true
+        // Mientras wpctl trabaja, conserva solo la posición más reciente
+        // del deslizador y el último estado de silencio solicitado.
+        for (const [command, value] of this._writes) {
+            this._writes.delete(command)
+            try {
+                await run(["wpctl", command, this._target(), value])
+            } catch (error) {
+                logError(error as Error, `wp: ${command} failed`)
+            }
+        }
+        this._writing = false
+        this.scheduleRefresh()
+    }
 
-        if (changed) {
-            this.notify("volume")
-            this.notify("mute")
+    scheduleRefresh() {
+        this._refreshPending = true
+        if (this._refreshing || this._refreshTimer || this._writing) return
+        this._refreshTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 75, () => {
+            this._refreshTimer = 0
+            if (!this._writing) void this._refresh()
+            return GLib.SOURCE_REMOVE
+        })
+    }
+
+    private async _refresh() {
+        this._refreshing = true
+        this._refreshPending = false
+        const revision = this._revision
+        try {
+            const out = await run(["wpctl", "get-volume", this._target()])
+            if (revision !== this._revision) return
+            const match = out.match(VOLUME_RE)
+            const newId = match ? 1 : 0
+            const newVolume = match ? parseFloat(match[1]) : 0
+            const newMute = out.includes("[MUTED]")
+            const presenceChanged = newId !== this.id
+            const volumeChanged = newVolume !== this._volume
+            const muteChanged = newMute !== this._mute
+            this.id = newId
+            this._volume = newVolume
+            this._mute = newMute
+
+            if (presenceChanged || volumeChanged) this.notify("volume")
+            if (presenceChanged || muteChanged) this.notify("mute")
+        } catch (error) {
+            logError(error as Error, `wp: could not read ${this._kind} volume`)
+        } finally {
+            this._refreshing = false
+            if (this._refreshPending) this.scheduleRefresh()
         }
     }
 
@@ -146,6 +179,27 @@ class Wp extends GObject.Object {
         this._watch()
     }
 
+    private _listeners = new Set<(facilities: ReadonlySet<string>) => void>()
+    private _facilities = new Set<string>()
+    private _eventTimer = 0
+
+    watchAudioChanges(listener: (facilities: ReadonlySet<string>) => void) {
+        this._listeners.add(listener)
+        return () => { this._listeners.delete(listener) }
+    }
+
+    private _publish(facility: string) {
+        this._facilities.add(facility)
+        if (this._eventTimer) return
+        this._eventTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 75, () => {
+            this._eventTimer = 0
+            const facilities = this._facilities
+            this._facilities = new Set()
+            this._listeners.forEach(listener => listener(facilities))
+            return GLib.SOURCE_REMOVE
+        })
+    }
+
     // Kept referenced so its stdin pipe stays open (see _watch).
     private _subscriber: Gio.Subprocess | null = null
 
@@ -160,10 +214,13 @@ class Wp extends GObject.Object {
             // shell dies for any reason.
             const proc = Gio.Subprocess.new(
                 // (fd 3: sh gives background jobs /dev/null as stdin.)
-                ["sh", "-c", "exec 3<&0; pactl subscribe 3<&- & p=$!; (cat <&3 >/dev/null; kill $p) >/dev/null & wait $p"],
+                ["env", "LC_ALL=C", "sh", "-c", "exec 3<&0; pactl subscribe 3<&- & p=$!; (cat <&3 >/dev/null; kill $p) >/dev/null & wait $p"],
                 Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDIN_PIPE,
             )
             this._subscriber = proc
+            this._publish("server")
+            this.defaultSpeaker.scheduleRefresh()
+            this.defaultMicrophone.scheduleRefresh()
             const stream = new Gio.DataInputStream({ base_stream: proc.get_stdout_pipe()! })
 
             const readLine = () => {
@@ -186,10 +243,10 @@ class Wp extends GObject.Object {
                         return
                     }
 
-                    if (/sink|source|server/i.test(line)) {
-                        this.defaultSpeaker.refresh()
-                        this.defaultMicrophone.refresh()
-                    }
+                    const facility = line.match(/ on (sink|source|server|sink-input|source-output|card)(?:\s|$)/)?.[1]
+                    if (facility === "sink" || facility === "server") this.defaultSpeaker.scheduleRefresh()
+                    if (facility === "source" || facility === "server") this.defaultMicrophone.scheduleRefresh()
+                    if (facility) this._publish(facility)
                     readLine()
                 })
             }

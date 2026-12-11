@@ -1,4 +1,5 @@
 import { Gtk } from "ags/gtk4"
+import Gio from "gi://Gio"
 import GLib from "gi://GLib?version=2.0"
 import { execAsync } from "ags/process"
 
@@ -42,6 +43,27 @@ function readFile(path: string): string {
     } catch { }
     return ""
 }
+
+const nvidiaDevices = (() => {
+    if (!GLib.find_program_in_path("nvidia-smi")) return []
+    const root = "/sys/bus/pci/devices"
+    try {
+        const entries = Gio.File.new_for_path(root).enumerate_children("standard::name", Gio.FileQueryInfoFlags.NONE, null)
+        const paths: string[] = []
+        try {
+            for (let entry = entries.next_file(null); entry; entry = entries.next_file(null)) {
+                const path = `${root}/${entry.get_name()}`
+                if (readFile(`${path}/class`).startsWith("0x03") && readFile(`${path}/vendor`).trim() === "0x10de")
+                    paths.push(path)
+            }
+        } finally {
+            entries.close(null)
+        }
+        return paths
+    } catch {
+        return []
+    }
+})()
 
 // ─── Lecturas del sistema ────────────────────────────────────────────────────
 
@@ -199,6 +221,7 @@ export default function PerformancePanel() {
     const cpuD = DetailBlock(`${cpuModel} · ${GLib.get_num_processors()} hilos`)
     const ramD = DetailBlock("Memoria")
     const gpuD = DetailBlock("GPU")
+    gpuD.widget.set_visible(false)
 
     const errTitle = new Gtk.Label({ label: "Errores del driver NVIDIA", cssClasses: ["perf-detail-title", "warn"], xalign: 0 })
     const errInfo = new Gtk.Label({
@@ -285,7 +308,23 @@ export default function PerformancePanel() {
         updateTemps()
     }
 
+    let pollingGpu = false
     const pollGpu = () => {
+        if (pollingGpu) return
+        // nvidia-smi consulta todas las GPU NVIDIA y puede despertar una dGPU suspendida.
+        if (!nvidiaDevices.length || nvidiaDevices.some(path => {
+            const status = readFile(`${path}/power/runtime_status`).trim()
+            return status && status !== "active" && status !== "unsupported"
+        })) {
+            gpuTemp = NaN
+            gpu.widget.set_visible(false)
+            vram.widget.set_visible(false)
+            gpuD.widget.set_visible(false)
+            gpuError.set_visible(false)
+            updateTemps()
+            return
+        }
+        pollingGpu = true
         execAsync(["nvidia-smi", `--query-gpu=${GPU_QUERY}`, "--format=csv,noheader,nounits"])
             .then(out => {
                 const [name, util, used, total, t, power, fan] = out.split("\n")[0].split(",").map(s => s.trim())
@@ -302,6 +341,7 @@ export default function PerformancePanel() {
                 gpuD.set("VRAM", `${used} / ${total} MiB`)
                 gpu.widget.set_visible(true)
                 vram.widget.set_visible(true)
+                gpuD.widget.set_visible(true)
                 gpuError.set_visible(false)
                 updateTemps()
             })
@@ -309,13 +349,16 @@ export default function PerformancePanel() {
                 gpuTemp = NaN
                 gpu.widget.set_visible(false)
                 vram.widget.set_visible(false)
+                gpuD.widget.set_visible(false)
                 gpuError.set_visible(true)
                 updateTemps()
             })
+            .finally(() => { pollingGpu = false })
     }
 
     // Errores del driver agrupados por minuto: "10:28  ·  34 avisos"
     const checkDriver = () => {
+        if (!nvidiaDevices.length) return
         execAsync(["journalctl", "-k", "-b", "-q", "--no-pager", "-o", "short-iso", "-g", DRIVER_ERR])
             .then(out => {
                 const byMinute = new Map<string, number>()
@@ -353,19 +396,26 @@ export default function PerformancePanel() {
     }
 
     let sinceDriverCheck = 0
+    let pollId = 0
     const tick = () => { pollLocal(); pollGpu() }
-    GLib.timeout_add(GLib.PRIORITY_DEFAULT, POLL_MS, () => {
-        if (!card.get_mapped()) return GLib.SOURCE_CONTINUE
+    card.connect("map", () => {
         tick()
-        sinceDriverCheck += POLL_MS
-        if (sinceDriverCheck >= DRIVER_CHECK_MS) { sinceDriverCheck = 0; checkDriver() }
-        return GLib.SOURCE_CONTINUE
+        checkDriver()
+        sinceDriverCheck = 0
+        pollId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, POLL_MS, () => {
+            tick()
+            sinceDriverCheck += POLL_MS
+            if (sinceDriverCheck >= DRIVER_CHECK_MS) { sinceDriverCheck = 0; checkDriver() }
+            return GLib.SOURCE_CONTINUE
+        })
     })
-    // Al abrir el menú, datos al instante en vez de esperar al siguiente ciclo
-    card.connect("map", () => { tick(); checkDriver(); sinceDriverCheck = 0 })
-    revealer.connect("notify::reveal-child", () => { if (revealer.get_reveal_child()) pollLocal() })
-    cpuUsage()
-    tick()
+    card.connect("unmap", () => {
+        if (pollId) GLib.source_remove(pollId)
+        pollId = 0
+    })
+    revealer.connect("notify::reveal-child", () => {
+        if (card.get_mapped() && revealer.get_reveal_child()) pollLocal()
+    })
 
     return card
 }
