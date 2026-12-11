@@ -1,22 +1,15 @@
 # shiro-ags
 
-Shell del escritorio Shiro para Hyprland, basado en AGS v3 y GTK4.
+Shiro AGS añade una barra superior, un lanzador lateral, notificaciones, notas y un menú de ajustes al escritorio Hyprland. Está construido con AGS v3, GTK4 y Astal. [Shiro Theme](https://github.com/eusp/shiro-theme) lleva la misma paleta a las demás piezas del escritorio.
 
-> Revisión del documento: **1** · Fecha: **2026-12-11** · Base de código: [`af99850`](https://github.com/eusp/shiro-ags/commit/af99850cca44350c602707c7e3c7ee7c74cfa62e)
+![Captura de Shiro AGS en Hyprland con las dos barras y el menú derecho abierto](manual/img/escritorio-shiro-ags.png)
 
-- **Barra superior** con workspaces, portapapeles, bandeja, controles de audio y un reloj que abre el calendario y las notificaciones.
-- **Barra lateral** con aplicaciones ancladas, ventanas del workspace, controles de medios y visualizador de audio.
-- **Menú derecho** con brillo, rendimiento, buscador de aplicaciones, temas y acciones de sesión.
-- **Notas** en el escritorio. `Super+N` las trae al frente en la configuración de [shiro-hyprland](https://github.com/eusp/shiro-hyprland).
+*Captura de AGS en CachyOS con el tema `seo-baek-hyang`. El fondo lo gestiona Hyprland.*
 
 ## Empezar
 
-Sigue la [guía de instalación](manual/01-instalacion.md). Una vez instaladas las dependencias, ejecuta AGS desde una terminal de Hyprland:
+- **Quiero instalar el escritorio Shiro completo.** Empieza por [Shiro Theme](https://github.com/eusp/shiro-theme#instalación-en-un-sistema-nuevo). Su instalador integra los componentes del escritorio en Arch/CachyOS.
+- **Ya uso Hyprland y quiero añadir AGS.** Sigue [Instalación de AGS](manual/01-instalacion.md). Incluye cómo preparar la paleta inicial sin instalar SDDM ni un tema de arranque.
+- **Quiero configurar AGS o contribuir.** El [índice del manual](manual/README.md) enlaza los controles, los archivos que puedes editar y la arquitectura.
 
-```bash
-ags run ~/.config/ags/app.ts
-```
-
-El [índice del manual](manual/README.md) reúne los comandos de uso y actualización, el diagnóstico, los ajustes por equipo y los pendientes. El [registro de arranque](manual/03-diagnostico.md#registros) se guarda en `~/.local/state/shiro-ags/logs/latest.log` por defecto.
-
-Proyectos relacionados · [shiro-theme](https://github.com/eusp/shiro-theme) · [shiro-hyprland](https://github.com/eusp/shiro-hyprland) · [shiro-sddm](https://github.com/eusp/shiro-sddm) · [shiro-grub](https://github.com/eusp/shiro-grub) · [shiro-limine](https://github.com/eusp/shiro-limine)
+> Revisión del documento: **2** · Fecha: **2026-12-11** · Base de código: [`75674bb`](https://github.com/eusp/shiro-ags/commit/75674bbf8640012e302a74f383f1fe6d988e94a0)

@@ -1,10 +1,10 @@
 # Ajustes del sistema
 
-> Revisión del documento: **1** · Fecha: **2026-12-11** · Base de código: [`af99850`](https://github.com/eusp/shiro-ags/commit/af99850cca44350c602707c7e3c7ee7c74cfa62e)
+> Revisión del documento: **2** · Fecha: **2026-12-11** · Base de código: [`75674bb`](https://github.com/eusp/shiro-ags/commit/75674bbf8640012e302a74f383f1fe6d988e94a0)
 
 Cambios fuera de este repo (en `/etc` o en el estado del usuario) de los que
 depende que algunas partes de la barra funcionen bien. Si se reinstala un equipo,
-hay que repetirlos. El UPS de la PC tiene su propia guía: [Guía del UPS](05-ups.md).
+hay que repetirlos. El UPS de la PC tiene su propia guía: [Guía del UPS](07-ups.md).
 
 | Equipo | Ajuste | Para qué |
 |---|---|---|
