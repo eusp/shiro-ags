@@ -1,6 +1,8 @@
 # Guía de Instalación
 
-Esta guía instala todo lo necesario para que esta configuración de AGS funcione.
+> Revisión del documento: **1** · Fecha: **2026-12-11** · Base de código: [`af99850`](https://github.com/eusp/shiro-ags/commit/af99850cca44350c602707c7e3c7ee7c74cfa62e)
+
+La configuración actual usa AGS **3.1.2**, Astal para GTK4 y los comandos Lua de [Hyprland 0.55 o posterior](https://wiki.hypr.land/0.55.0/configuring/). Se comprobó la puesta en marcha en CachyOS con Hyprland 0.57.2. Los pasos de Nobara/Fedora se conservan como referencia y su disponibilidad depende de la versión del sistema.
 
 - **Arch / CachyOS**: la forma recomendada es `install.sh` de [shiro-theme](https://github.com/eusp/shiro-theme),
   que hace todos estos pasos. Abajo está el detalle por si hay que hacerlo a mano.
@@ -11,7 +13,7 @@ Esta guía instala todo lo necesario para que esta configuración de AGS funcion
 ### 1. Paquetes de los repos
 ```bash
 sudo pacman -S --needed git base-devel nodejs npm curl \
-    hyprland gjs gtk4 gtk4-layer-shell dart-sass libnotify wl-clipboard cliphist \
+    hyprland gjs gtk4 gtk4-layer-shell dart-sass dbus libnotify wl-clipboard cliphist \
     pipewire-pulse wireplumber libpulse pavucontrol networkmanager nm-connection-editor \
     upower bluez bluez-utils brightnessctl gobject-introspection \
     ttf-jetbrains-mono-nerd adwaita-icon-theme avahi nss-mdns
@@ -52,18 +54,18 @@ sudo ln -sfn ~/.config/shiro-ags/scripts/ags /usr/local/bin/ags
 - **`*.local` (audio-route.sh)**: Arch no resuelve mDNS por defecto. `sudo systemctl enable --now avahi-daemon`
   y en `/etc/nsswitch.conf` agrega `mdns_minimal [NOTFOUND=return]` antes de `resolve` en la línea `hosts:`.
 - **Firewall (audio-route.sh)**: el audio viaja por RTP y el equipo que recibe necesita el puerto UDP 46000 abierto
-  para la red local: `sudo ufw allow from 192.168.0.0/16 to any port 46000 proto udp comment 'audio-route rtp'`.
+  para la red local: ajusta la regla de tu firewall a la subred local del equipo emisor y al puerto UDP 46000.
 - **Hostnames**: `scripts/audio-route.sh` busca `CachyOS-PC` / `CachyOS-Laptop`. Si cambias el nombre de los
   equipos, edita `PC_HOST`/`LT_HOST` (y las direcciones `.local`) al principio del script.
 - **Brillo**: `sudo usermod -aG video $USER` en el laptop.
-- **UPS (solo la PC)**: el indicador del UPS necesita NUT configurado. Ver [UPS.md](UPS.md).
-- **Ajustes del sistema**: Bluetooth de la PC con el Wi-Fi apagado, batería y Wi-Fi de la laptop. Ver [SISTEMA.md](SISTEMA.md).
+- **UPS (solo la PC)**: el indicador del UPS necesita NUT configurado. Ver [Guía del UPS](05-ups.md).
+- **Ajustes del sistema**: Bluetooth de la PC con el Wi-Fi apagado, batería y Wi-Fi de la laptop. Ver [Ajustes del sistema](04-ajustes-del-sistema.md).
 
 ---
 
 ## Nobara/Fedora
 
-## 1. Hyprland y herramientas del sistema
+### 1. Hyprland y herramientas del sistema
 ```bash
 sudo dnf install hyprland gjs gtk4-layer-shell wl-clipboard cliphist \
     pipewire-pulseaudio pulseaudio-utils wireplumber NetworkManager nm-connection-editor \
@@ -73,18 +75,18 @@ sudo dnf install hyprland gjs gtk4-layer-shell wl-clipboard cliphist \
 Qué usa cada una:
 - `hyprctl` (Hyprland): workspaces, ventana activa, layout de teclado, salir de la sesión.
 - `wpctl` / `pactl` / `parec` / `paplay`: volumen, micrófono, visualizador de audio y sonido de notificaciones.
-- `nmcli`: escaneo de redes Wi-Fi (el estado se lee de NetworkManager por D-Bus).
+- NetworkManager: estado, escaneo y control de Wi-Fi por D-Bus.
 - UPower, bluez y MPRIS se leen por D-Bus — solo tienen que estar corriendo.
-- `powerprofilesctl`: botón de perfil de energía de la barra lateral.
+- Servicio de perfiles de energía: AGS lee y cambia el perfil por D-Bus.
 - `brightnessctl`: slider de brillo (ver notas abajo).
 - `cliphist` + `wl-copy`: historial del portapapeles.
-- `curl`: clima (`wttr.in`) en el RightMenu.
+- `curl`: descarga de la librería de AGS durante la instalación.
 - `node`: el selector de temas ejecuta los builders de `~/.config/shiro-theme`.
 
-## 2. Astal (core)
+### 2. Astal (core)
 De Astal el código solo usa `Astal.Window` (ventanas layer-shell), que viene en `astal-gtk4`.
 Los módulos de `astal-libs` (AstalHyprland, AstalNetwork, etc.) **no se usan** — `lib/` los
-reemplaza (ver README). Aun así el paquete `astal-gtk4` de este COPR arrastra `astal-io` y
+reemplaza (ver [estructura](02-uso-y-desarrollo.md#estructura)). Aun así el paquete `astal-gtk4` de este COPR arrastra `astal-io` y
 `astal-libs` como dependencias; es normal que se instalen.
 
 ```bash
@@ -92,7 +94,7 @@ sudo dnf copr enable sdegler/hyprland
 sudo dnf install astal-io astal-gtk4
 ```
 
-## 3. Librería de AGS v3
+### 3. Librería de AGS v3
 Igual que en Arch: solo la librería JS, sin compilar nada (no hace falta Go).
 
 ```bash
@@ -105,7 +107,7 @@ cd /usr/local/share/ags/js && sudo npm install --omit=dev   # deja gnim en node_
 Los estilos SCSS se compilan con `sass` (dart-sass), que tiene que estar en el `PATH`
 (en esta máquina está en `/usr/local/bin/sass`).
 
-## 4. Clonar la configuración
+### 4. Clonar la configuración
 ```bash
 git clone https://github.com/eusp/shiro-ags.git ~/.config/shiro-ags
 ln -s ~/.config/shiro-ags ~/.config/ags
@@ -117,7 +119,7 @@ sudo ln -sfn ~/.config/shiro-ags/scripts/ags /usr/local/bin/ags
 `state/` (notas, apps ancladas, dispositivos Bluetooth e historial de notificaciones) no está
 en git: el shell crea la carpeta y sus JSON solo la primera vez que los necesita.
 
-## 5. Ejecutar
+### 5. Ejecutar
 ```bash
 ags run ~/.config/ags/app.ts
 ```
@@ -132,16 +134,16 @@ Hyprland lo lanza al iniciar sesión desde `~/.config/hypr/hyprland.lua`.
 - Los `.scss` se compilan con `sass` y se importan como texto.
 - `toggle`, `request` y `quit` hablan con el shell por D-Bus (`io.Astal.ags`) con `busctl`.
 
-No hay paso de compilación aparte: `npm run check` solo verifica tipos y nunca genera `.js`.
+El empaquetado ocurre al arrancar. Consulta [Uso y desarrollo](02-uso-y-desarrollo.md#verificar-cambios) para ejecutar las pruebas. Las pruebas de integración necesitan `dbus-run-session`; en Fedora está disponible en el paquete [`dbus-daemon`](https://packages.fedoraproject.org/pkgs/dbus/dbus-daemon/).
 
-Tipos para el editor y `npm run check`:
+Tipos para el editor y `npm run check`
 - GJS/GTK4/GioUnix/Adw vienen de los paquetes `@girs/*` de npm (versión `4.0.0-rc.17`, la que usa gnim).
 - Astal no tiene paquete de tipos (solo instala el typelib), así que `types/gi-extra.d.ts` declara
   a mano lo que se usa (`Astal.Window`, sus enums y `Astal.Slider`).
-- `npm run check` ignora 2 errores que están dentro del propio código de AGS/gnim
+- `npm run check` filtra diagnósticos que proceden del código instalado de AGS/gnim
   (`/usr/local/share/ags/js`), no en esta configuración.
 
-## 6. Iconos y Fuentes
+### 6. Iconos y Fuentes
 Los íconos de aplicación (sidebar, preview de apps por workspace en la topbar) se resuelven a partir
 del `Icon=` real del `.desktop` de cada app (`lib/icons.ts`), no adivinando nombres — así que el tema
 de iconos que uses necesita variedad de íconos de apps a color, no solo los simbólicos de Adwaita.
@@ -166,5 +168,5 @@ sudo dnf install jetbrains-mono-fonts-all # Luego instala manualmente la versió
     - Debe existir un dispositivo en `/sys/class/backlight/` (`brightnessctl -c backlight -l` lo lista). Los monitores externos por VGA/HDMI normalmente **no** lo exponen — en ese caso el widget se oculta solo.
     - Puede requerir pertenecer al grupo `video`: `sudo usermod -aG video $USER` (cierra sesión y vuelve a entrar).
 - **Enviar audio a otro equipo (menú de volumen)**. El envío usa SSH para iniciar el receptor y RTP sobre UDP 46000 para transportar el audio entre `CachyOS-PC` y `CachyOS-Laptop`. La salida virtual `send_to_other` arranca al 100%. El volumen de escucha se ajusta en el equipo receptor. Si usas `normalize-volume.sh`, excluye `send_to_other` del volumen inicial para conservar ese nivel.
-- **Registro de audio**. Cada equipo escribe en `${XDG_STATE_HOME:-$HOME/.local/state}/shiro-ags/audio-route.log`. El registro incluye inicios, paradas, cambios de estado y reparaciones automáticas. Al llegar a 1 MiB se conserva el archivo anterior como `audio-route.log.1`.
+- **Registro de audio**. Consulta [Registros](03-diagnostico.md#registros) para ver la ruta y la rotación.
 - **Idioma de teclado (TopBar)**: `hyprctl devices -j` puede listar varios "teclados" (mouse con teclas propias, cada sub-interfaz HID de un teclado mecánico, botones de power, etc.) — `KeyboardLayout.tsx` usa el que Hyprland marca con `"main": true`, no el primero de la lista, para no terminar cambiándole el idioma a un dispositivo que nadie usa para escribir.

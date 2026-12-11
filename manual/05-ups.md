@@ -1,7 +1,9 @@
 # UPS (NUT)
 
+> Revisión del documento: **1** · Fecha: **2026-12-11** · Base de código: [`af99850`](https://github.com/eusp/shiro-ags/commit/af99850cca44350c602707c7e3c7ee7c74cfa62e)
+
 Configuración del UPS CDP de la PC de escritorio. El indicador de la topbar
-([widget/TopBar/Ups.tsx](widget/TopBar/Ups.tsx)) lee el UPS con `upsc` y solo
+([widget/TopBar/Ups.tsx](../widget/TopBar/Ups.tsx)) lee el UPS con `upsc` y solo
 aparece si NUT está configurado; en la laptop queda oculto.
 
 Lo que vive en `/etc/nut/` **no está en este repo**: si se reinstala la PC hay que

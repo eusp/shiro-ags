@@ -1,10 +1,21 @@
-# Guía de Reparación de AGS en Nobara/Fedora
+# Diagnóstico y reparación
 
-Qué se rompió en el pasado, por qué ya no debería volver a pasar, y qué revisar si AGS no arranca.
+> Revisión del documento: **1** · Fecha: **2026-12-11** · Base de código: [`af99850`](https://github.com/eusp/shiro-ags/commit/af99850cca44350c602707c7e3c7ee7c74cfa62e)
 
----
+## Registros
 
-## 1. Historial: por qué se rompía AGS
+| Registro | Ruta relativa a `${XDG_STATE_HOME:-$HOME/.local/state}/shiro-ags/` | Rotación |
+|---|---|---|
+| AGS y mensajes de GTK | `logs/latest.log` | Un archivo diario, con retención de siete fechas |
+| Envío de audio por RTP | `audio-route.log` | A 1 MiB conserva el anterior como `audio-route.log.1` |
+
+```bash
+tail -F "${XDG_STATE_HOME:-$HOME/.local/state}/shiro-ags/logs/latest.log"
+```
+
+Busca `[lifecycle]` para los arranques y las pantallas detectadas, y `[watchdog]` para las demoras del bucle principal. Para medir cada etapa, inicia AGS con `SHIRO_AGS_DEBUG=1` y busca `[inicio]`, `[barras]` y `[notas]`. Puedes comparar otra ejecución con `GSK_RENDERER=gl`.
+
+## Antecedentes de Nobara/Fedora
 
 1. **Repositorio COPR dado de baja.** El COPR original (`fbeigbeder/astal`) desapareció (*404 Not Found*).
    Fedora marcó `aylurs-gtk-shell` y los `libastal-*` como huérfanos y los desinstaló en un
@@ -16,29 +27,30 @@ Qué se rompió en el pasado, por qué ya no debería volver a pasar, y qué rev
    todos los módulos) desde `solopasha/hyprland`. Cada vez que Hyprland se actualizaba, el build de
    `astal-libs` quedaba viejo: errores en bucle y ~60% de CPU sostenido.
 
-## 2. Cómo está resuelto ahora
+## Dependencias actuales
 
 - **Sin `astal-libs`:** los módulos AstalHyprland, AstalNetwork, AstalBattery, etc. se reemplazaron
   por integraciones propias en `lib/` (hyprctl, D-Bus, wpctl). Solo se depende del core:
   `astal-io` y `astal-gtk4`.
 - **Astal core** viene del COPR `sdegler/hyprland` (`solopasha/hyprland` quedó deshabilitado).
 - **AGS v3:** solo su librería JS, en `/usr/local/share/ags/js`. El comando `ags` es
-  `scripts/ags` de este repo (enlazado en `/usr/local/bin/ags`), así que no se compila nada ni hace falta Go.
+  `scripts/ags` de este repo (enlazado en `/usr/local/bin/ags`), que empaqueta el código con Node antes de ejecutar GJS. Go se usa en el CLI oficial de AGS.
 - **Hyprland 0.55+ con config en Lua:** los `hyprctl dispatch` clásicos y `hyprctl keyword` no
   funcionan; el código usa `hyprctl dispatch "hl.dsp.…"` y `hyprctl switchxkblayout`.
 
-La instalación completa desde cero está en `SETUP.md`.
+La instalación completa desde cero está en [Instalación](01-instalacion.md).
 
 > En **Arch/CachyOS** el COPR no aplica: `astal-io`/`astal4` vienen de AUR (`libastal-io-git`,
 > `libastal-4-git`). Donde la tabla de abajo dice `dnf install ...`, usa `paru -S libastal-io-git libastal-4-git`.
 
 ---
 
-## 3. Si AGS no arranca
+## Si AGS no arranca
 
-Ejecútalo a mano para ver el error:
+Comprueba primero `ags list`. Si el log acaba con una salida del proceso y no hay un inicio posterior, lánzalo desde una terminal de Hyprland. Si ya había una instancia abierta, el primer comando la cierra.
 ```bash
-ags quit; ags run ~/.config/ags/app.ts
+ags quit
+ags run ~/.config/ags/app.ts
 ```
 
 | Síntoma | Causa probable | Solución |

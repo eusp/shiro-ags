@@ -37,7 +37,7 @@ yarn-error.log*
 .DS_Store
 Thumbs.db
 
-# Documentos
+# Borradores y auditorías locales. El manual publicado está en manual/.
 /docs/
 
 # Generado por shiro-theme con el tema elegido en ESTA máquina: no va en git para que cada PC/laptop tenga su tema sin bloquear el git pull.
