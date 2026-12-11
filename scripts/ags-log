@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Recibe stdout y stderr de AGS. Conserva el día actual y los seis anteriores.
+set -u
+umask 077
+trap '' PIPE
+
+log_dir="${XDG_STATE_HOME:-$HOME/.local/state}/shiro-ags/logs"
+if ! mkdir -p -- "$log_dir"; then
+    exec cat
+fi
+
+day=
+log_fd=
+while IFS= read -r line || [[ -n "$line" ]]; do
+    printf -v now '%(%Y-%m-%dT%H:%M:%S%z)T' -1
+    if [[ "${now:0:10}" != "$day" ]]; then
+        day="${now:0:10}"
+        if [[ -n "$log_fd" ]]; then
+            exec {log_fd}>&-
+            log_fd=
+        fi
+        file="ags-$day.log"
+        if exec {log_fd}>>"$log_dir/$file"; then
+            if [[ ! -e "$log_dir/latest.log" || -L "$log_dir/latest.log" ]]; then
+                ln -sfn -- "$file" "$log_dir/latest.log"
+            fi
+            cutoff="$(date -d "$day 6 days ago" +%F)" || cutoff=
+            if [[ -n "$cutoff" ]]; then
+                for old in "$log_dir"/ags-[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].log; do
+                    stamp="${old##*/ags-}"
+                    if [[ -f "$old" && ! -L "$old" && "${stamp%.log}" < "$cutoff" ]]; then
+                        unlink -- "$old"
+                    fi
+                done
+            fi
+        fi
+    fi
+    if [[ -n "$log_fd" ]]; then
+        printf '%s %s\n' "$now" "$line" >&"$log_fd"
+    fi
+    printf '%s\n' "$line" 2>/dev/null || :
+done

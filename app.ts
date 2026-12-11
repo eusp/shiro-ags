@@ -10,6 +10,7 @@ import Notes, { toggleNotesFront } from "./widget/Notes"
 import NotificationPopup from "./widget/Shared/NotificationPopup"
 import BatteryAlertOverlay from "./widget/Shared/BatteryAlertOverlay"
 import Battery from "./lib/battery"
+import { log, startWatchdog } from "./lib/logger"
 
 // ─── Bootstrap theme CSS vars on startup ─────────────────────────────────────
 // The SCSS is compiled with the current theme at build time, but we also inject
@@ -99,6 +100,12 @@ app.start({
         response(`unknown request: ${argv.join(" ")}`)
     },
     main() {
+        const stopWatchdog = startWatchdog()
+        log("INFO", "lifecycle", `inicio en ${GLib.get_host_name()}`)
+        app.connect("shutdown", () => {
+            stopWatchdog()
+            log("INFO", "lifecycle", "apagado")
+        })
         loadStartupTheme()
         const bars = new Map<Gdk.Monitor, { top: Astal.Window; side: Astal.Window }>()
         let nextWindowId = 0
@@ -109,6 +116,7 @@ app.start({
         const syncMonitors = () => {
             const monitors = app.get_monitors()
             const connected = new Set(monitors)
+            log("INFO", "lifecycle", `pantallas: ${monitors.map(m => m.get_connector() ?? "?").join(", ") || "ninguna"}`)
             for (const [monitor, windows] of bars) {
                 if (connected.has(monitor)) continue
                 windows.top.set_child(null)

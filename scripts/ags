@@ -44,6 +44,7 @@ case "$cmd" in
         entry="$(readlink -f "${1:-$HOME/.config/ags/app.ts}")"
         [ $# -gt 0 ] && shift
         out="${XDG_RUNTIME_DIR:-/tmp}/ags.js"
+        exec > >(bash "$SHIRO_AGS/scripts/ags-log") 2>&1
         build "$entry" "$out"
         cd "$(dirname "$entry")"
         LD_PRELOAD="$LAYER_SHELL" exec gjs -m "$out" "$@"

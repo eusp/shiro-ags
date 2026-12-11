@@ -7,6 +7,7 @@ import { execAsync } from "ags/process"
 import GObject from "gi://GObject"
 import GLib from "gi://GLib?version=2.0"
 import Gio from "gi://Gio?version=2.0"
+import { log } from "./logger"
 
 export interface HyprWorkspace {
     id: number
@@ -241,6 +242,7 @@ class Hyprland extends GObject.Object {
             this._connection?.close_async(GLib.PRIORITY_DEFAULT, null, (connection, result) => {
                 try { connection?.close_finish(result) } catch { /* already disconnected */ }
             })
+            if (this._connection) log("WARN", "hyprland", "socket de eventos desconectado")
             this._connection = null
             GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 2, () => {
                 connect()
@@ -248,6 +250,7 @@ class Hyprland extends GObject.Object {
             })
         }
 
+        let connectedBefore = false
         const connect = () => client.connect_async(address, null, (_client, result) => {
             try {
                 this._connection = client.connect_finish(result)
@@ -256,6 +259,8 @@ class Hyprland extends GObject.Object {
                 retry()
                 return
             }
+            if (connectedBefore) log("INFO", "hyprland", "socket de eventos reconectado")
+            connectedBefore = true
             const stream = new Gio.DataInputStream({ base_stream: this._connection.get_input_stream() })
             const readLine = () => stream.read_line_async(GLib.PRIORITY_DEFAULT, null, (_stream, result) => {
                 try {
