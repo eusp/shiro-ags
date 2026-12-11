@@ -80,7 +80,8 @@ Esto significa que AGS ya no depende de que `astal-libs` tenga la misma versión
 
 > No ejecutes `tsc` para "compilar": generaría un `.js` al lado de cada archivo. Para revisar tipos usa `npm run check` (no emite nada).
 
-`npm test` comprueba tipos, sintaxis de los scripts, estilos, empaquetado y el analizador del visualizador.
+`npm test` comprueba tipos, scripts, estilos y empaquetado, y ejecuta las pruebas unitarias y de integración.
+`npm run test:integration` prueba Notificaciones y la bandeja con GJS en sesiones privadas de D-Bus y con estado temporal.
 
 `scripts/ags run` guarda la salida de AGS en
 `${XDG_STATE_HOME:-$HOME/.local/state}/shiro-ags/logs/latest.log`. Los archivos
