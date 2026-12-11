@@ -2,6 +2,7 @@ import { Gtk } from "ags/gtk4"
 import Clock from "./Clock"
 import BrightnessControl from "./BrightnessControl"
 import PerformancePanel from "./PerformancePanel"
+import DisplaySettings from "./DisplaySettings"
 
 // Red, Bluetooth, volumen y micrófono se manejan desde la topbar.
 // El brillo solo aparece si hay pantalla con backlight (laptop).
@@ -13,6 +14,7 @@ export function QuickSettingsList() {
             spacing={4}
         >
             <BrightnessControl />
+            <DisplaySettings />
             <PerformancePanel />
         </box>
     )

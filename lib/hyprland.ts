@@ -101,7 +101,7 @@ class Hyprland extends GObject.Object {
         GObject.registerClass(
             {
                 GTypeName: "ShiroHyprland",
-                Signals: { "keyboard-changed": {} },
+                Signals: { "keyboard-changed": {}, "displays-changed": {} },
                 Properties: {
                     monitors: GObject.ParamSpec.jsobject("monitors", "", "", GObject.ParamFlags.READABLE),
                     clients: GObject.ParamSpec.jsobject("clients", "clients", "clients", GObject.ParamFlags.READABLE),
@@ -268,6 +268,7 @@ class Hyprland extends GObject.Object {
                     if (bytes) {
                         const line = decoder.decode(bytes)
                         if (SNAPSHOT_EVENT.test(line)) this._scheduleRefresh()
+                            if (/^(monitoradded(v2)?|monitorremoved(v2)?|configreloaded)>>/.test(line)) this.emit("displays-changed")
                         if (/^(activelayout|configreloaded)>>/.test(line)) this.emit("keyboard-changed")
                         readLine()
                         return
