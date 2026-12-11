@@ -87,6 +87,10 @@ Esto significa que AGS ya no depende de que `astal-libs` tenga la misma versión
 se rotan por día y se conservan siete fechas. Busca `[watchdog]` para localizar
 retrasos del bucle principal de GTK.
 
+Para medir el arranque, inicia AGS con `SHIRO_AGS_DEBUG=1` y busca las entradas
+`[inicio]`, `[barras]` y `[notas]` en el registro. Si quieres comparar
+renderizadores en el mismo equipo, repite la medición con `GSK_RENDERER=gl`.
+
 > Si AGS deja de arrancar, revisa [REPARAR_AGS.md](REPARAR_AGS.md).
 
 ## 📂 Estructura del Proyecto

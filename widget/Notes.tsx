@@ -7,6 +7,7 @@ import { type NoteNode, getNotes, updateNotes } from "../lib/notesStore"
 import { parse, toTree, isSubnoteNode, nodeTitle } from "./Notes/outline"
 import { type Editor, createEditor, TEXT_MARGIN } from "./Notes/editor"
 import Toolbar from "./Notes/Toolbar"
+import { measure } from "../lib/logger"
 
 const MIN_WIDTH = 180
 const MIN_HEIGHT = 140
@@ -277,8 +278,8 @@ export default function Notes(gdkmonitor: Gdk.Monitor) {
     }
     toggleFrontFn = () => setFront(!front)
 
-    editor.load()
-    win!.show()
+    measure("notas", "cargar editor", () => editor.load())
+    measure("notas", "mostrar ventana", () => win!.show())
 
     return notesWindow as Astal.Window
 }

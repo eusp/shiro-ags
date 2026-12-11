@@ -9,6 +9,17 @@ export function log(level: Level, component: string, message: string) {
     else print(line)
 }
 
+export function measure<T>(component: string, stage: string, run: () => T): T {
+    if (GLib.getenv("SHIRO_AGS_DEBUG") !== "1") return run()
+    const start = GLib.get_monotonic_time()
+    try {
+        return run()
+    } finally {
+        const elapsed = (GLib.get_monotonic_time() - start) / 1000
+        log("DEBUG", component, `${stage}: ${elapsed.toFixed(1)} ms`)
+    }
+}
+
 export function startWatchdog(intervalMs = 250, thresholdMs = 100) {
     let lastTick = GLib.get_monotonic_time()
     let nextReport = 0

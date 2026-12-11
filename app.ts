@@ -11,7 +11,7 @@ import Notes, { toggleNotesFront } from "./widget/Notes"
 import NotificationPopup from "./widget/Shared/NotificationPopup"
 import BatteryAlertOverlay from "./widget/Shared/BatteryAlertOverlay"
 import Battery from "./lib/battery"
-import { log, startWatchdog } from "./lib/logger"
+import { log, measure, startWatchdog } from "./lib/logger"
 
 // ─── Bootstrap theme CSS vars on startup ─────────────────────────────────────
 // The SCSS is compiled with the current theme at build time, but we also inject
@@ -107,7 +107,7 @@ app.start({
             stopWatchdog()
             log("INFO", "lifecycle", "apagado")
         })
-        loadStartupTheme()
+        measure("inicio", "tema", loadStartupTheme)
         const bars = new Map<Gdk.Monitor, { top: Astal.Window; side: Astal.Window; dispose: () => void }>()
         app.connect("shutdown", () => bars.forEach(windows => windows.dispose()))
         let nextWindowId = 0
@@ -140,10 +140,15 @@ app.start({
             }
 
             if (!rightMenu) {
-                rightMenu = RightMenu(primary)
+                const monitor = primary
+                rightMenu = measure("inicio", "menú derecho", () => RightMenu(monitor))
                 // Una sola instancia mantiene las notas y evita reproducir cada
                 // sonido de notificación una vez por pantalla.
-                sharedWindows = [NotificationPopup(primary), BatteryAlertOverlay(primary), Notes(primary)]
+                sharedWindows = [
+                    measure("inicio", "notificaciones", () => NotificationPopup(monitor)),
+                    measure("inicio", "alerta de batería", () => BatteryAlertOverlay(monitor)),
+                    measure("inicio", "notas", () => Notes(monitor)),
+                ]
             } else {
                 if (!connected.has(rightMenu.gdkmonitor)) {
                     rightMenu.hide()
@@ -162,10 +167,11 @@ app.start({
             for (const monitor of monitors) {
                 if (bars.has(monitor)) continue
                 const id = ++nextWindowId
+                const connector = monitor.get_connector() ?? "?"
                 bars.set(monitor, createRoot(dispose => ({
                     dispose,
-                    top: TopBar(monitor, `topbar-${id}`),
-                    side: SideBar(monitor, `sidebar-${id}`),
+                    top: measure("barras", `superior ${connector}`, () => TopBar(monitor, `topbar-${id}`)),
+                    side: measure("barras", `lateral ${connector}`, () => SideBar(monitor, `sidebar-${id}`)),
                 })))
             }
 
