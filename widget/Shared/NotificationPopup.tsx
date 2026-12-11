@@ -1,3 +1,4 @@
+import { setNotificationIcon } from "../Shared/notificationIcon"
 import app from "ags/gtk4/app"
 import { Astal, Gtk, Gdk } from "ags/gtk4"
 import Notifd from "../../lib/notifd"
@@ -67,7 +68,7 @@ export default function NotificationPopup(gdkmonitor: Gdk.Monitor) {
 
     const showPopup = (n: any) => {
         // Update labels
-        icon.icon_name = n.app_icon || "dialog-information-symbolic"
+        setNotificationIcon(icon, n.app_icon)
         summary.label = n.summary || ""
         body.label = n.body || ""
 

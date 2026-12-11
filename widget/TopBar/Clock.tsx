@@ -1,3 +1,4 @@
+import { setNotificationIcon } from "../Shared/notificationIcon"
 import { onUnroot } from "../Shared/onUnroot"
 import { Gtk } from "ags/gtk4"
 import GLib from "gi://GLib?version=2.0"
@@ -143,7 +144,7 @@ export default function Clock() {
                 const timeLabel = summary.get_next_sibling() as Gtk.Label
                 const body = summaryRow.get_next_sibling() as Gtk.Label
                 timeLabel.label = notifTime(n.time)
-                icon.icon_name = n.app_icon || "dialog-information-symbolic"
+                setNotificationIcon(icon, n.app_icon)
                 summary.label = n.summary || ""
                 body.label = n.body || ""
                 row.visible = true

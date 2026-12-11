@@ -231,17 +231,11 @@ class Notifd extends GObject.Object {
             const saved = JSON.parse(new TextDecoder().decode(contents)) as SavedNotification[]
 
             for (const s of saved.slice(-Notifd.MAX_HISTORY)) {
-                // image-path icons often point at temp files that are gone after a reboot
-                const iconPath = s.app_icon?.startsWith("file://") ? s.app_icon.slice(7) : s.app_icon
-                const icon = iconPath?.startsWith("/") && !GLib.file_test(iconPath, GLib.FileTest.EXISTS)
-                    ? ""
-                    : (s.app_icon ?? "")
-
                 this._notifications.set(
                     s.id,
                     new Notification(this, s.id, {
                         app_name: s.app_name ?? "",
-                        app_icon: icon,
+                        app_icon: s.app_icon ?? "",
                         summary: s.summary ?? "",
                         body: s.body ?? "",
                         time: s.time ?? 0,
