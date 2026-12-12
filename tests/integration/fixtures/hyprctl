@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$1" == "-j" ]]
+case "$2" in
+    clients) printf '[]\n' ;;
+    activewindow) printf '{}\n' ;;
+    monitors) cat "$XDG_RUNTIME_DIR/monitors.json" ;;
+    *) exit 1 ;;
+esac
