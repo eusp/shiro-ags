@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+project=$(cd -- "$(dirname -- "$0")/.." && pwd)
+if [[ -z ${WAYLAND_DISPLAY:-} || $EUID == 0 ]]; then
+    echo "Ejecuta la prueba gráfica como usuario desde una sesión Wayland." >&2
+    exit 2
+fi
+parent_display=$WAYLAND_DISPLAY
+if [[ "$parent_display" != /* ]]; then parent_display="${XDG_RUNTIME_DIR:?}/$parent_display"; fi
+test -S "$parent_display"
+
+# Mantén corta la ruta: Hyprland añade una firma larga al nombre del socket.
+work=$(mktemp -d /tmp/as.XXXXXX)
+cleanup() {
+    local status=$?
+    if (( status != 0 )) || [[ ${SHIRO_SMOKE_KEEP_LOGS:-0} == 1 ]]; then
+        echo "Archivos de la prueba: $work" >&2
+    else
+        rm -r -- "$work"
+    fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+cat > "$work/dbus.conf" <<XML
+<busconfig>
+    <type>session</type>
+    <listen>unix:path=$work/bus</listen>
+    <policy context="default">
+        <allow send_destination="*"/>
+        <allow receive_sender="*"/>
+        <allow own="*"/>
+    </policy>
+</busconfig>
+XML
+if ! dbus-run-session --config-file="$work/dbus.conf" -- \
+    bash "$project/tests/smoke/session.sh" "$project" "$work" "$parent_display" 2>"$work/session.log"; then
+    tail -40 "$work/session.log" >&2
+    exit 1
+fi

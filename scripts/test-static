@@ -3,7 +3,8 @@ set -euo pipefail
 
 project="$(cd -- "$(dirname -- "$0")/.." && pwd)"
 cd "$project"
-for file in scripts/ags scripts/ags-log scripts/ags-mem scripts/audio-route.sh scripts/clipboard-send.sh scripts/test-static; do
+for file in scripts/ags scripts/ags-log scripts/ags-mem scripts/audio-route.sh scripts/clipboard-send.sh \
+    scripts/test-static scripts/test-smoke tests/smoke/session.sh; do
     bash -n "$file"
 done
 node scripts/check.mjs
