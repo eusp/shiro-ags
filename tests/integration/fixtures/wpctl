@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$1" == get-volume ]]
+printf '%s\n' "$2" >> "$XDG_RUNTIME_DIR/wpctl-queries"
+case "$2" in
+    @DEFAULT_AUDIO_SINK@) printf 'Volume: 0.60\n' ;;
+    @DEFAULT_AUDIO_SOURCE@)
+        if [[ -f "$XDG_RUNTIME_DIR/no-mic" ]]; then
+            printf "%s\n" "Translate ID error: '-1' is not a valid ID (returned by default-nodes-api)" >&2
+        else
+            printf 'Volume: 0.25 [MUTED]\n'
+        fi
+        ;;
+    *) exit 1 ;;
+esac

@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$*" == subscribe ]]
+for sequence in 1 2; do
+    file="$XDG_RUNTIME_DIR/events-$sequence"
+    until [[ -f "$file" ]]; do sleep .02; done
+    cat "$file"
+done
+# Mantiene abierta la suscripción hasta que el cliente cierre su pipe.
+while :; do sleep .02; done
