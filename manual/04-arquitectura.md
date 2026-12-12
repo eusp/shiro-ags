@@ -1,6 +1,6 @@
 # Arquitectura
 
-> Revisión del documento: **2** · Fecha: **2026-12-11** · Base de código: [`ffcb46e`](https://github.com/eusp/shiro-ags/commit/ffcb46e8897fbf04d5ab20f104a310cffd38c7d7)
+> Revisión del documento: **3** · Fecha: **2026-12-11** · Base de código: [`740b3e8`](https://github.com/eusp/shiro-ags/commit/740b3e85fa0f4bf1ea1a48ab241ad4db20834aa9)
 
 Shiro AGS es una aplicación GJS. GTK4 crea los widgets; Astal y GTK layer shell permiten anclar las barras y los menús al escritorio de Hyprland. Hyprland gestiona las ventanas y workspaces. AGS consume su estado y muestra controles para interactuar con él.
 
@@ -38,4 +38,4 @@ Shiro AGS es una aplicación GJS. GTK4 crea los widgets; Astal y GTK layer shell
 
 Los componentes JSX de este repositorio crean widgets GTK4 mediante `ags/gtk4`. Usa las propiedades de GTK4, como `cssClasses`, y vincula la limpieza de las señales y fuentes GLib al ciclo de vida del widget. Las barras por monitor tienen un ámbito de limpieza independiente en `app.ts`.
 
-Ejecuta `npm test` para revisar tipos, scripts, estilos, empaquetado y pruebas. `npm run test:integration` ejecuta pruebas de Notificaciones y bandeja con GJS y un D-Bus privado, y una prueba de eventos y reconexión de Hyprland con un socket temporal. `npm run check` verifica tipos sin emitir JavaScript.
+Ejecuta `npm test` para revisar tipos, scripts, estilos, empaquetado y pruebas. `npm run test:integration` ejecuta pruebas de Notificaciones y bandeja con GJS y un D-Bus privado, una prueba de eventos y reconexión de Hyprland con un socket temporal y una simulación del audio con `pactl` y `wpctl`. `npm run check` verifica tipos sin emitir JavaScript.
