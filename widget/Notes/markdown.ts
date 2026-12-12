@@ -49,6 +49,7 @@ const INLINE_RE =
 
 function parseInline(s: string, out: { content: string; spans: Span[] }, active: InlineStyle[]) {
     const push = (text: string, styles: InlineStyle[]) => {
+        if (!text) return
         const from = out.content.length
         out.content += text
         for (const style of styles) out.spans.push({ from, to: out.content.length, style })

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
-import { chmodSync, copyFileSync, mkdtempSync, rmSync } from "node:fs"
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -18,6 +18,11 @@ function runFixture(service, fakeCommands = []) {
             const command = join(temp, name)
             copyFileSync(join(project, "tests/integration/fixtures", name), command)
             chmodSync(command, 0o700)
+        }
+        if (service === "notesState") {
+            const config = join(temp, "ags")
+            mkdirSync(config)
+            writeFileSync(join(config, "notes.json"), JSON.stringify({ text: "Tareas:\n\t- [ ] Una", width: 320 }))
         }
         const result = spawnSync("dbus-run-session", ["--", "gjs", "-m", bundle], {
             env: {
@@ -45,3 +50,4 @@ test("Notifd conserva el historial y emite cierres por D-Bus", () => runFixture(
 test("Tray conserva el icono de otro nombre D-Bus con el mismo prefijo", () => runFixture("tray"))
 test("Hyprland sigue los workspaces tras eventos y reconexiones", () => runFixture("hyprland", ["hyprctl"]))
 test("WirePlumber agrupa ráfagas y tolera la ausencia del micrófono", () => runFixture("wp", ["pactl", "wpctl"]))
+test("Notas migra el archivo antiguo y persiste la última edición", () => runFixture("notesState"))

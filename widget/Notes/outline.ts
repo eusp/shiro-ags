@@ -50,7 +50,7 @@ export function parse(text: string): { roots: Line[]; lines: Line[] } {
         ;(parent ? parent.children : roots).push(line)
     }
 
-    text.split("\n").forEach((raw, index) => {
+    text.split(/\r?\n/).forEach((raw, index) => {
         const ws = raw.match(/^[ \t]*/)![0]
         const line: Line = { index, text: raw.slice(ws.length), indent: ws.length, parent: null, children: [], end: index }
         lines.push(line)
