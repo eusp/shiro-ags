@@ -1,6 +1,6 @@
 # Diagnóstico y reparación
 
-> Revisión del documento: **2** · Fecha: **2026-12-11** · Base de código: [`75674bb`](https://github.com/eusp/shiro-ags/commit/75674bbf8640012e302a74f383f1fe6d988e94a0)
+> Revisión del documento: **3** · Fecha: **2026-12-11** · Base de código: [`73d7346`](https://github.com/eusp/shiro-ags/commit/73d73465fa26fb1059a680d5311e6458e7be66ce)
 
 ## Registros
 
@@ -14,6 +14,20 @@ tail -F "${XDG_STATE_HOME:-$HOME/.local/state}/shiro-ags/logs/latest.log"
 ```
 
 Busca `[lifecycle]` para los arranques y las pantallas detectadas, y `[watchdog]` para las demoras del bucle principal. Para medir cada etapa, inicia AGS con `SHIRO_AGS_DEBUG=1` y busca `[inicio]`, `[barras]` y `[notas]`. Puedes comparar otra ejecución con `GSK_RENDERER=gl`.
+
+## Prueba gráfica aislada
+
+Desde una sesión Wayland con Hyprland instalado, ejecuta:
+
+```bash
+npm run test:smoke
+```
+
+La prueba abre un Hyprland anidado con un bus D-Bus privado y datos temporales. Ejecuta el CLI de AGS, comprueba las barras, abre y cierra Notas y el aviso de batería, y revisa el registro por errores de JavaScript y CSS. Usa servicios simulados para audio y Bluetooth.
+
+El resultado incluye cinco segundos de CPU del proceso de AGS en reposo y los avisos del watchdog. Es una medición de la instancia de prueba, con un umbral de aviso de 100 ms. Para conservar los archivos de la ejecución, usa `SHIRO_SMOKE_KEEP_LOGS=1 npm run test:smoke`. Si la prueba falla, deja esos archivos para diagnóstico.
+
+Esta comprobación usa Wayland y se ejecuta aparte de `npm test`.
 
 ## Antecedentes de Nobara/Fedora
 
