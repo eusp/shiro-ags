@@ -1,13 +1,10 @@
+import { configDir } from "./isolatedState"
 import GLib from "gi://GLib"
 import { getNotes, updateNotes } from "../../lib/notesStore"
 import { parse, toTree } from "../../widget/Notes/outline"
 
-const runtime = GLib.getenv("XDG_RUNTIME_DIR")
-if (!runtime || runtime !== GLib.get_user_config_dir()) {
-    throw new Error("La prueba necesita el entorno temporal de estado")
-}
-const legacy = `${runtime}/ags/notes.json`
-const state = `${runtime}/ags/state/notes.json`
+const legacy = `${configDir}/ags/notes.json`
+const state = `${configDir}/ags/state/notes.json`
 
 function saved() {
     const [, bytes] = GLib.file_get_contents(state)

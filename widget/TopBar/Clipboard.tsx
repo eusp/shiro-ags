@@ -1,27 +1,13 @@
 import { Gtk } from "ags/gtk4"
 import GLib from "gi://GLib"
 import { execAsync } from "ags/process"
+import { describeClipboardEntry } from "./clipboardEntry"
 import { MenuPopover } from "../Shared/MenuPopover"
 
-const SEND_SCRIPT = `${GLib.get_home_dir()}/.config/ags/scripts/clipboard-send.sh`
+const HOME_DIR = GLib.get_home_dir()
+const SEND_SCRIPT = `${HOME_DIR}/.config/ags/scripts/clipboard-send.sh`
 // Solo para el texto de ayuda: la máquina de destino la decide el script
 const OTHER_NAME = GLib.get_host_name() === "CachyOS-Laptop" ? "la PC" : "la laptop"
-
-// Cómo mostrar cada entrada de cliphist: imagen, archivo o texto
-function describe(text: string): { icon: string; label: string; sub: string } {
-    const img = text.match(/^\[\[ binary data ([\d.]+ \w+) (\w+) (\d+x\d+) \]\]$/)
-    if (img) return { icon: "image-x-generic-symbolic", label: `Imagen ${img[2].toUpperCase()}`, sub: `${img[3].replace("x", " × ")} · ${img[1]}` }
-    if (text.startsWith("[[ binary data")) return { icon: "application-x-executable-symbolic", label: "Datos binarios", sub: text.replace(/^\[\[ binary data |\]\]$/g, "") }
-    const t = text.trim()
-    if (/^(\/|~\/|file:\/\/)\S+$/.test(t)) {
-        const path = t.replace(/^file:\/\//, "")
-        const name = path.split("/").filter(Boolean).pop() || path
-        const dir = path.slice(0, path.length - name.length).replace(GLib.get_home_dir(), "~")
-        return { icon: "text-x-generic-symbolic", label: name, sub: dir }
-    }
-    if (/^https?:\/\//.test(t)) return { icon: "web-browser-symbolic", label: t.replace(/^https?:\/\/(www\.)?/, ""), sub: "" }
-    return { icon: "format-justify-left-symbolic", label: t.replace(/\s+/g, " ").substring(0, 80), sub: "" }
-}
 
 export default function Clipboard() {
     const list = new Gtk.ListBox({ selectionMode: Gtk.SelectionMode.NONE, cssClasses: ["clipboard-list"] })
@@ -91,7 +77,7 @@ export default function Clipboard() {
             rows.forEach((r, i) => {
                 if (items[i]) {
                     const [id, ...textParts] = items[i].split("\t")
-                    const d = describe(textParts.join("\t"))
+                    const d = describeClipboardEntry(textParts.join("\t"), HOME_DIR)
                     r.label.label = d.label
                     r.sub.label = d.sub
                     r.sub.visible = d.sub !== ""

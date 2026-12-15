@@ -80,6 +80,8 @@ function loadStartupTheme() {
     }
 }
 
+let prepareSharedWindows: (() => void) | undefined
+
 app.start({
     css: style,
     // Lets you fire the low-battery overlay on demand for testing, e.g.:
@@ -87,6 +89,7 @@ app.start({
     //   ags request battery-alert 5 critical
     requestHandler(argv: string[], response: (res: string) => void) {
         if (argv[0] === "battery-alert") {
+            prepareSharedWindows?.()
             const pct = parseInt(argv[1] ?? "20", 10)
             const critical = argv[2] === "critical"
             ;(Battery.get_default() as any).emit("low-battery", pct, critical)
@@ -94,6 +97,7 @@ app.start({
             return
         }
         if (argv[0] === "notes") {
+            prepareSharedWindows?.()
             toggleNotesFront()
             response("ok")
             return
@@ -112,9 +116,33 @@ app.start({
         app.connect("shutdown", () => bars.forEach(windows => windows.dispose()))
         let nextWindowId = 0
         let primary: Gdk.Monitor | undefined
-        let rightMenu: Astal.Window | undefined
+        let rightMenu: { window: Astal.Window; dispose: () => void } | undefined
         let sharedWindows: Astal.Window[] = []
         const restoreVisible = new Set<Astal.Window>()
+        let sharedStartup = 0
+        let disposeSharedWindows: (() => void) | undefined
+        const initSharedWindows = () => {
+            if (!primary || sharedWindows.length) return
+            const monitor = primary
+            // Una sola instancia mantiene las notas y evita reproducir cada
+            // sonido de notificación una vez por pantalla.
+            sharedWindows = createRoot(dispose => {
+                disposeSharedWindows = dispose
+                return [
+                    measure("inicio", "notificaciones", () => NotificationPopup(monitor)),
+                    measure("inicio", "alerta de batería", () => BatteryAlertOverlay(monitor)),
+                    measure("inicio", "notas", () => Notes(monitor)),
+                ]
+            })
+        }
+        prepareSharedWindows = initSharedWindows
+        app.connect("shutdown", () => {
+            if (sharedStartup) GLib.source_remove(sharedStartup)
+            prepareSharedWindows = undefined
+            disposeSharedWindows?.()
+            rightMenu?.dispose()
+        })
+
         const syncMonitors = () => {
             const monitors = app.get_monitors()
             const connected = new Set(monitors)
@@ -131,7 +159,7 @@ app.start({
 
             if (!primary || !connected.has(primary)) primary = monitors[0]
             if (!primary) {
-                rightMenu?.hide()
+                rightMenu?.window.hide()
                 sharedWindows.forEach(window => {
                     if (window.visible) restoreVisible.add(window)
                     window.hide()
@@ -139,20 +167,10 @@ app.start({
                 return
             }
 
-            if (!rightMenu) {
-                const monitor = primary
-                rightMenu = measure("inicio", "menú derecho", () => RightMenu(monitor))
-                // Una sola instancia mantiene las notas y evita reproducir cada
-                // sonido de notificación una vez por pantalla.
-                sharedWindows = [
-                    measure("inicio", "notificaciones", () => NotificationPopup(monitor)),
-                    measure("inicio", "alerta de batería", () => BatteryAlertOverlay(monitor)),
-                    measure("inicio", "notas", () => Notes(monitor)),
-                ]
-            } else {
-                if (!connected.has(rightMenu.gdkmonitor)) {
-                    rightMenu.hide()
-                    rightMenu.gdkmonitor = primary
+            if (rightMenu) {
+                if (!connected.has(rightMenu.window.gdkmonitor)) {
+                    rightMenu.window.hide()
+                    rightMenu.window.gdkmonitor = primary
                 }
                 for (const window of sharedWindows) {
                     const visible = restoreVisible.delete(window) || window.visible
@@ -162,6 +180,12 @@ app.start({
                     }
                     if (visible) window.show()
                 }
+            } else {
+                const monitor = primary
+                rightMenu = createRoot(dispose => ({
+                    dispose,
+                    window: measure("inicio", "menú derecho", () => RightMenu(monitor)),
+                }))
             }
 
             for (const monitor of monitors) {
@@ -180,6 +204,13 @@ app.start({
                     windows.top.name = "topbar"
                     windows.side.name = "sidebar"
                 }
+            }
+            if (!sharedWindows.length && !sharedStartup) {
+                sharedStartup = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
+                    sharedStartup = 0
+                    initSharedWindows()
+                    return GLib.SOURCE_REMOVE
+                })
             }
         }
         app.connect("notify::monitors", syncMonitors)

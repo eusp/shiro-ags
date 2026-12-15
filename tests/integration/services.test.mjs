@@ -2,13 +2,13 @@ import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import test from "node:test"
 
 const project = fileURLToPath(new URL("../..", import.meta.url))
 
-function runFixture(service, fakeCommands = []) {
+function runFixture(service, { fakeCommands = [], files = {} } = {}) {
     const temp = mkdtempSync(join(tmpdir(), "shiro-test-"))
     try {
         const entry = `tests/integration/${service}.ts`
@@ -19,10 +19,10 @@ function runFixture(service, fakeCommands = []) {
             copyFileSync(join(project, "tests/integration/fixtures", name), command)
             chmodSync(command, 0o700)
         }
-        if (service === "notesState") {
-            const config = join(temp, "ags")
-            mkdirSync(config)
-            writeFileSync(join(config, "notes.json"), JSON.stringify({ text: "Tareas:\n\t- [ ] Una", width: 320 }))
+        for (const [name, contents] of Object.entries(files)) {
+            const path = join(temp, name)
+            mkdirSync(dirname(path), { recursive: true })
+            writeFileSync(path, contents)
         }
         const result = spawnSync("dbus-run-session", ["--", "gjs", "-m", bundle], {
             env: {
@@ -48,6 +48,17 @@ function runFixture(service, fakeCommands = []) {
 
 test("Notifd conserva el historial y emite cierres por D-Bus", () => runFixture("notifd"))
 test("Tray conserva el icono de otro nombre D-Bus con el mismo prefijo", () => runFixture("tray"))
-test("Hyprland sigue los workspaces tras eventos y reconexiones", () => runFixture("hyprland", ["hyprctl"]))
-test("WirePlumber agrupa ráfagas y tolera la ausencia del micrófono", () => runFixture("wp", ["pactl", "wpctl"]))
-test("Notas migra el archivo antiguo y persiste la última edición", () => runFixture("notesState"))
+test("Hyprland sigue los workspaces tras eventos y reconexiones", () => runFixture("hyprland", { fakeCommands: ["hyprctl"] }))
+test("WirePlumber agrupa ráfagas y tolera la ausencia del micrófono", () => runFixture("wp", { fakeCommands: ["pactl", "wpctl"] }))
+test("Notas migra el archivo antiguo y persiste la última edición", () => runFixture("notesState", {
+    files: { "ags/notes.json": JSON.stringify({ text: "Tareas:\n\t- [ ] Una", width: 320 }) },
+}))
+test("Pines migra el archivo antiguo, conserva el orden y guarda los cambios", () => runFixture("pinsState", {
+    files: { "ags/pinned.json": JSON.stringify({
+        menu: ["bravo.desktop", "alfa.desktop"],
+        sidebar: ["terminal.desktop"],
+    }) },
+}))
+test("Notas y Pines se recuperan de JSON truncado y guardan estado válido", () => runFixture("stateRecovery", {
+    files: { "ags/state/notes.json": '{"notes": [', "ags/state/pinned.json": '{"menu": [' },
+}))

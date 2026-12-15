@@ -5,8 +5,10 @@ import Apps from "../../lib/apps"
 import { AppContextMenu, attachAppMenu } from "../Shared/AppContextMenu"
 import pins from "../../lib/pins"
 
-// Altura del panel de apps sin expandir (~2 filas)
+// Altura máxima de las cuadrículas en el panel contraído
 const APPS_HEIGHT = 225
+// Tres filas de 62 px con dos separaciones de 8 px.
+const PINNED_MIN_HEIGHT = 202
 
 declare const imports: any
 
@@ -82,8 +84,7 @@ export default function AppsPanel() {
         maxChildrenPerLine: 4,
         hexpand: true,
         vexpand: false,
-        // Arriba y con altura natural: con pocas apps las filas no se estiran
-        // para llenar los 225px, queda espacio libre debajo
+        // Conserva la altura natural de las filas al expandir el panel.
         valign: Gtk.Align.START,
         cssClasses: ["apps-grid", ...extraClasses],
     })
@@ -187,8 +188,7 @@ export default function AppsPanel() {
     scrolled.set_max_content_height(APPS_HEIGHT)
     scrolled.set_propagate_natural_height(true)
 
-    // Misma altura fija que los resultados: con muchas ancladas se hace scroll
-    // en vez de crecer y empujar el buscador y los botones fuera de la pantalla
+    // Reserva tres filas para las ancladas y permite desplazarse al alcanzar el límite.
     const pinnedSection = new Gtk.ScrolledWindow({
         hexpand: true,
         vexpand: false,
@@ -196,8 +196,9 @@ export default function AppsPanel() {
     })
     pinnedSection.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
     pinnedSection.set_child(pinnedFlow)
-    pinnedSection.set_min_content_height(APPS_HEIGHT)
+    pinnedSection.set_min_content_height(PINNED_MIN_HEIGHT)
     pinnedSection.set_max_content_height(APPS_HEIGHT)
+    pinnedSection.set_propagate_natural_height(true)
 
     const updatePinned = () => {
         while (pinnedFlow.get_first_child()) {
@@ -303,7 +304,7 @@ export default function AppsPanel() {
     menuButton.connect("clicked", () => appsExpanded.set(!appsExpanded.get()))
     searchBox.append(menuButton)
 
-    // Expandido: las vistas dejan la altura fija de 225px y llenan el panel
+    // Expandido: las vistas ocupan el espacio disponible en el panel.
     appsExpanded.subscribe(expanded => {
         if (expanded) menuButton.add_css_class("active")
         else menuButton.remove_css_class("active")

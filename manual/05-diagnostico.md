@@ -1,6 +1,6 @@
 # Diagnóstico y reparación
 
-> Revisión del documento: **3** · Fecha: **2026-12-11** · Base de código: [`73d7346`](https://github.com/eusp/shiro-ags/commit/73d73465fa26fb1059a680d5311e6458e7be66ce)
+> Revisión del documento: **4** · Fecha: **2026-12-13** · Base de código: [`01d27a7`](https://github.com/eusp/shiro-ags/commit/01d27a790d100310da44bff415b2d77b98954cbb) con los cambios locales de diagnóstico
 
 ## Registros
 
@@ -23,9 +23,9 @@ Desde una sesión Wayland con Hyprland instalado, ejecuta:
 npm run test:smoke
 ```
 
-La prueba abre un Hyprland anidado con un bus D-Bus privado y datos temporales. Ejecuta el CLI de AGS, comprueba las barras, abre y cierra Notas y el aviso de batería, y revisa el registro por errores de JavaScript y CSS. Usa servicios simulados para audio y Bluetooth.
+La prueba abre un Hyprland anidado con un bus D-Bus privado y datos temporales. Ejecuta el CLI de AGS, comprueba las barras, el resaltado tras cambiar de workspace, la apertura y el cierre del calendario, Notas y el aviso de batería. También revisa el registro por errores de JavaScript y CSS. Usa servicios simulados para audio y Bluetooth.
 
-El resultado incluye cinco segundos de CPU del proceso de AGS en reposo y los avisos del watchdog. Es una medición de la instancia de prueba, con un umbral de aviso de 100 ms. Para conservar los archivos de la ejecución, usa `SHIRO_SMOKE_KEEP_LOGS=1 npm run test:smoke`. Si la prueba falla, deja esos archivos para diagnóstico.
+El resultado incluye cinco segundos de CPU en reposo, el máximo retraso observado en los primeros dos segundos de AGS y los avisos del watchdog. Con diagnóstico activo, el watchdog toma muestras cada 20 ms durante esos dos segundos e informa el máximo aunque quede por debajo del umbral de aviso de 100 ms. La prueba espera esa muestra antes de enviar peticiones a AGS. Para conservar los archivos de la ejecución, usa `SHIRO_SMOKE_KEEP_LOGS=1 npm run test:smoke`. Si la prueba falla, deja esos archivos para diagnóstico.
 
 Esta comprobación usa Wayland y se ejecuta aparte de `npm test`.
 

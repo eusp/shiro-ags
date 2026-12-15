@@ -53,7 +53,7 @@ wait_for() {
         sleep .15
     done
     echo "No se pudo verificar: $description" >&2
-    tail -30 "$work/"*.log >&2 || true
+    tail -n 30 "$work/"*.log >&2 || true
     return 1
 }
 
@@ -93,9 +93,24 @@ overlays_closed() { [[ $(overlay_count) -eq $before ]]; }
 notes_ready() { [[ $(overlay_count) -eq $((before + 1)) ]]; }
 battery_ready() { [[ $(overlay_count) -eq $((before + 2)) ]]; }
 
-"$ags" run "$project/app.ts" > "$work/ags.log" 2>&1 &
+# El módulo de prueba observa los widgets GTK de la misma instancia.
+ln -s "$project/tsconfig.json" "$work/tsconfig.json"
+ln -s "$project/node_modules" "$work/node_modules"
+node --input-type=module - "$project" > "$work/entry.ts" <<'JS'
+const project = process.argv[2]
+console.log(`import ${JSON.stringify(project + "/tests/smoke/panels.mjs")}`)
+console.log(`import ${JSON.stringify(project + "/app.ts")}`)
+JS
+"$ags" run "$work/entry.ts" > "$work/ags.log" 2>&1 &
 shell_pid=$!
 wait_for "$shell_pid" "barra superior y lateral" bars_ready
+notes_on_desktop() {
+    hyprctl -j layers | jq -e 'any(.[]; any(.levels["1"][]?; .namespace == "gtk4-layer-shell"))' >/dev/null
+}
+wait_for "$shell_pid" "Notas en el escritorio" notes_on_desktop
+# Termina de medir el arranque antes de enviar peticiones a AGS.
+startup_sample_ready() { rg -q '\[DEBUG\] \[watchdog\] retraso máximo' "$work/ags.log"; }
+wait_for "$shell_pid" "muestra de arranque del watchdog" startup_sample_ready
 before=$(overlay_count)
 [[ $("$ags" request notes) == ok ]]
 wait_for "$shell_pid" "Notas en primer plano" notes_ready
@@ -116,14 +131,19 @@ last_time=$(date +%s%N)
 awk -v ticks="$((last_ticks - first_ticks))" -v ns="$((last_time - first_time))" -v hz="$(getconf CLK_TCK)" \
     'BEGIN {printf "CPU de AGS en reposo (5 s): %.2f %% de un núcleo\n", 100e9 * ticks / hz / ns}'
 
+touch "$XDG_RUNTIME_DIR/test-panels"
+panels_ready() { rg -q '^Workspace y popover verificados\.$' "$work/ags.log"; }
+wait_for "$shell_pid" "cambio de workspace y popover del calendario" panels_ready
+
 if rg -n 'JS ERROR|Unhandled promise rejection|CRITICAL|CSS Error|Gtk-WARNING.*(CSS|Theme parser)' "$work/ags.log"; then
     echo "Se encontraron errores al iniciar o usar AGS." >&2
     exit 1
 fi
+rg '\[DEBUG\] \[watchdog\] retraso máximo' "$work/ags.log"
 if ! rg '\[WARN\] \[watchdog\]' "$work/ags.log"; then
     echo "Watchdog: sin avisos por retrasos mayores de 100 ms."
 fi
 "$ags" quit
 wait "$shell_pid"
 shell_pid=
-echo "Arranque, barras, Notas y aviso de batería verificados."
+echo "Arranque, barras, workspace, calendario, Notas y aviso de batería verificados."
